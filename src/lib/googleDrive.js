@@ -9,7 +9,9 @@ const APP_PROPERTY_KEY = 'characterCollectionRoom'
 const APP_PROPERTY_VALUE = 'personal-media-library-v1'
 const SHEET_NAME = 'Characters'
 // Store each character in a small set of broad JSON categories rather than splitting one JSON blob across many cells.
-const HEADERS = ['id', 'title', 'basic_info_json', 'attributes_json', 'skills_json', 'story_json', 'items_weapons_json', 'extra_json', 'images_json', 'updated_at']
+const HEADERS = ['id', 'title', 'basic_info_json', 'attributes_skills_json', 'story_items_json', 'extra_json', 'images_json', 'updated_at', 'created_at']
+const RECYCLE_SHEET_NAME = '回收桶'
+const DELETED_ROWS_SHEET_NAME = '刪除列號'
 // 使用英文分頁名稱 Characters，避免非英文分頁名稱造成範圍解析疑慮。
 const sheetRange = (cells) => `${SHEET_NAME}!${cells}`
 // 將整個 A1 範圍編碼為 URL path segment，並額外編碼 ! 等保留字元。
@@ -393,6 +395,58 @@ async function ensureImageFolder() {
   return imageFolderId
 }
 
+async function ensureAuxSheet(title, headers) {
+  const metadata = await apiFetch(`${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title))`)
+  const sheets = metadata.sheets || []
+  const found = sheets.find(item => item.properties?.title === title)
+  if (!found) {
+    const result = await apiFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }),
+    })
+    if (result?.replies?.[0]?.addSheet?.properties?.sheetId == null) throw new Error(`無法建立「${title}」工作表。`)
+  }
+  // 每次檢查時同步欄名，讓先前建立的四欄 DeletedRows 也補上 reuse_status。
+  const lastColumn = String.fromCharCode(64 + headers.length)
+  await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(`${title}!A1:${lastColumn}1`)}?valueInputOption=RAW`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [headers] }),
+  })
+}
+async function appendAuxRow(title, values) {
+  await ensureAuxSheet(title, title === RECYCLE_SHEET_NAME
+    ? ['deleted_at','original_row','id','title','character_json','created_at','updated_at','state']
+    : ['deleted_at','deleted_row','id','title','reuse_status'])
+  const range = `${title}!A:Z`
+  return apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [values] }),
+  })
+}
+
+async function pruneExpiredRecycleRows(id = spreadsheetId) {
+  if (!id) return
+  const metadata = await apiFetch(`${SHEETS_API}/${id}?fields=sheets(properties(sheetId,title))`)
+  const recycle = (metadata.sheets || []).find(item => item.properties?.title === RECYCLE_SHEET_NAME)
+  if (!recycle) return
+  const result = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(`${RECYCLE_SHEET_NAME}!A1:H`)}`)
+  const rows = result.values || []
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const expired = []
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i] || []
+    const deletedAt = Date.parse(String(row[0] || ''))
+    const state = String(row[7] || '').trim().toLowerCase()
+    if (Number.isFinite(deletedAt) && deletedAt < cutoff && state !== 'restored') {
+      try { await deleteCharacterImages({ content: JSON.parse(String(row[4] || '{}')) }) } catch { /* 即使 JSON 損壞也清理回收桶列 */ }
+      expired.push(i)
+    }
+  }
+  // Google Sheets 的 rowIndex 為 0 起算，從底部往上刪，避免列號位移。
+  if (expired.length) await apiFetch(`${SHEETS_API}/${id}:batchUpdate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requests: expired.sort((a,b)=>b-a).map(index => ({ deleteDimension: { range: { sheetId: recycle.properties.sheetId, dimension: 'ROWS', startIndex: index, endIndex: index + 1 } } })) }),
+  })
+}
+
 async function ensureSheetTab() {
   const metadata = await apiFetch(`${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title))`)
   const sheets = metadata.sheets || []
@@ -469,6 +523,10 @@ async function ensureSpreadsheet() {
   }
 
   await ensureSheetTab()
+  // 建立回收桶與刪除列號分頁，不必等到第一次刪除角色才出現。
+  await ensureAuxSheet(RECYCLE_SHEET_NAME, ['deleted_at','original_row','id','title','character_json','created_at','updated_at','state'])
+  await ensureAuxSheet(DELETED_ROWS_SHEET_NAME, ['deleted_at','deleted_row','id','title','reuse_status'])
+  await pruneExpiredRecycleRows(spreadsheetId)
   // Clear legacy split-JSON headers K:AA while preserving the old row data for backward-compatible reads.
   const range = sheetRange('A1:AA1')
   await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(range)}?valueInputOption=RAW`, {
@@ -625,11 +683,13 @@ export async function getDriveFileInfo(value) {
 }
 
 const CATEGORY_FIELDS = {
-  basic: ['id', 'legacyId', 'name', 'alias', 'work', 'type', 'system', 'occupation', 'age', 'gender', 'player', 'nationality', 'birthplace', 'residence', 'sourceUrl', 'documentLinks', 'createdAt', 'updatedAt', 'status', 'favorite', 'tags', 'notes'],
-  attributes: ['attributes'],
-  skills: ['skills'],
-  story: ['description', 'backstory', 'personality', 'beliefs', 'importantPeople', 'importantPlaces', 'injuries', 'phobias', 'possessions', 'treasuredPossessions', 'story', 'history'],
-  items: ['items', 'weapons', 'weapon', 'equipment', 'inventory', 'cash', 'money', 'currency', 'belongings', 'carriedItems', 'itemsAndWeapons', 'items_weapons'],
+  basic: ['id', 'legacyId', 'name', 'alias', 'work', 'type', 'system', 'occupation', 'age', 'gender', 'player', 'nationality', 'birthplace', 'residence', 'sourceUrl', 'sourceSpreadsheetUrl', 'documentLinks', 'status', 'favorite', 'tags', 'notes'],
+  // 屬性與技能一起寫入 skills_json；讀取整列時不必多拆一欄 JSON。
+  attributes: [],
+  skills: ['attributes', 'skills'],
+  // 背景故事、經歷與持有物品／武器一起寫入 story_json；Google Sheets 每列本來就整列讀取，拆欄沒有讀取效益。
+  story: ['description', 'backstory', 'personality', 'beliefs', 'importantPeople', 'importantPlaces', 'injuries', 'phobias', 'possessions', 'treasuredPossessions', 'story', 'history', 'items', 'weapons', 'weapon', 'equipment', 'inventory', 'cash', 'money', 'currency', 'belongings', 'carriedItems', 'itemsAndWeapons', 'items_weapons'],
+  items: [],
   images: ['images', 'imageUrl', 'imageUrls', 'photos', 'gallery'],
 }
 const isIsoTimestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)
@@ -664,10 +724,10 @@ function cleanForStorage(value, key = '') {
 
 function partitionCharacter(character) {
   const cleaned = cleanForStorage(character) || {}
-  const parts = { basic: {}, attributes: {}, skills: {}, story: {}, items: {}, extra: {}, images: {} }
+  const parts = { basic: {}, attributesSkills: {}, storyItems: {}, extra: {}, images: {} }
   const assigned = new Set()
   for (const [category, fields] of Object.entries(CATEGORY_FIELDS)) {
-    const partKey = category === 'basic' ? 'basic' : category
+    const partKey = category === 'basic' ? 'basic' : category === 'attributes' || category === 'skills' ? 'attributesSkills' : category === 'story' || category === 'items' ? 'storyItems' : category
     for (const field of fields) {
       if (Object.prototype.hasOwnProperty.call(cleaned, field)) {
         parts[partKey][field] = cleaned[field]
@@ -676,22 +736,23 @@ function partitionCharacter(character) {
     }
   }
   for (const [key, value] of Object.entries(cleaned)) {
-    if (assigned.has(key) || key === 'rawSourceCells' || key === '_cloudImageMap') continue
-    // Catch custom image properties without losing them in the general extras bucket.
+    if (assigned.has(key) || key === 'rawSourceCells' || key === '_cloudImageMap' || key === 'createdAt' || key === 'updatedAt' || key === 'cloudDbId') continue
     if (/(image|portrait|photo|gallery)/i.test(key)) parts.images[key] = value
     else parts.extra[key] = value
   }
-  return [parts.basic, parts.attributes, parts.skills, parts.story, parts.items, parts.extra, parts.images]
-    .map(part => JSON.stringify(part))
+  return [parts.basic, parts.attributesSkills, parts.storyItems, parts.extra, parts.images].map(part => JSON.stringify(part))
 }
 
 function combineCategoryCells(row) {
-  const names = ['basic', 'attributes', 'skills', 'story', 'items', 'extra', 'images']
   const parsed = {}
   const invalid = {}
-  names.forEach((name, index) => {
-    const raw = String(row[index + 2] || '')
-    if (!raw) { parsed[name] = {}; return }
+  const newSchema = isIsoTimestamp(String(row[7] || ''))
+  const layout = newSchema
+    ? [{ name: 'basic', index: 2 }, { name: 'attributesSkills', index: 3 }, { name: 'storyItems', index: 4 }, { name: 'extra', index: 5 }, { name: 'images', index: 6 }]
+    : [{ name: 'basic', index: 2 }, { name: 'attributes', index: 3 }, { name: 'skills', index: 4 }, { name: 'story', index: 5 }, { name: 'items', index: 6 }, { name: 'extra', index: 7 }, { name: 'images', index: 8 }]
+  for (const { name, index } of layout) {
+    const raw = String(row[index] || '')
+    if (!raw) { parsed[name] = {}; continue }
     try {
       const value = JSON.parse(raw)
       parsed[name] = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -699,8 +760,8 @@ function combineCategoryCells(row) {
       parsed[name] = {}
       invalid[`${name}_json_unparsed`] = raw
     }
-  })
-  const combined = { ...parsed.basic, ...parsed.attributes, ...parsed.skills, ...parsed.story, ...parsed.items, ...parsed.extra, ...parsed.images }
+  }
+  const combined = { ...parsed.basic, ...parsed.attributes, ...parsed.skills, ...parsed.attributesSkills, ...parsed.story, ...parsed.items, ...parsed.storyItems, ...parsed.extra, ...parsed.images }
   if (Object.keys(invalid).length) combined._unparsedCloudColumns = invalid
   return combined
 }
@@ -775,28 +836,31 @@ async function readRows() {
   return values.slice(1).map((row, index) => {
     let content = {}
     let updatedAt = ''
-    // Current broad-category schema: A:J, with one JSON object per major category.
-    if (isIsoTimestamp(String(row[9] || ''))) {
+    let createdAt = ''
+    if (isIsoTimestamp(String(row[7] || ''))) {
+      content = combineCategoryCells(row)
+      updatedAt = row[7] || ''
+      createdAt = row[8] || ''
+    } else if (isIsoTimestamp(String(row[9] || ''))) {
+      // 相容舊版七個 JSON 欄位的格式。
       content = combineCategoryCells(row)
       updatedAt = row[9] || ''
+      createdAt = row[10] || ''
     } else if (isIsoTimestamp(String(row[26] || ''))) {
-      // Backward compatibility: previous versions split one JSON string over C:Z and used AA for timestamp.
       const jsonText = row.slice(2, 26).join('') || '{}'
       try { content = JSON.parse(jsonText) } catch { content = {} }
       updatedAt = row[26] || ''
     } else if (isIsoTimestamp(String(row[3] || ''))) {
-      // Backward compatibility: older versions stored the entire JSON in C and timestamp in D.
       try { content = JSON.parse(String(row[2] || '{}')) } catch { content = {} }
       updatedAt = row[3] || ''
     } else {
-      // Best-effort compatibility for a row with a valid single-cell JSON but a missing timestamp.
       try { content = JSON.parse(String(row[2] || '{}')) } catch { content = {} }
     }
     return {
       rowNumber: index + 2,
       id: String(row[0] || ''),
       title: row[1] || '未命名角色',
-      content: cleanForStorage(content) || {},
+      content: { ...(cleanForStorage(content) || {}), ...(createdAt ? { createdAt } : {}), ...(updatedAt ? { updatedAt } : {}) },
       updatedAt,
     }
   }).filter(row => row.id)
@@ -817,91 +881,117 @@ export async function listCharacters(options = {}) {
   }))
 }
 
+async function claimReusableDeletedRow(id) {
+  const range = `${DELETED_ROWS_SHEET_NAME}!A1:E`
+  const result = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(range)}`)
+  const rows = result.values || []
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i] || []
+    const originalRow = Number(row[1])
+    const status = String(row[4] || '').trim().toLowerCase()
+    if (originalRow >= 2 && !status) return originalRow
+  }
+  return 0
+}
+
+async function removeDeletedRowRecord(id, originalRow) {
+  const result = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(`${DELETED_ROWS_SHEET_NAME}!A1:E`)}`)
+  const rows = result.values || []
+  const index = rows.findIndex((row, i) => i > 0 && Number(row?.[1]) === Number(originalRow))
+  if (index < 1) return
+  const metadata = await apiFetch(`${SHEETS_API}/${id}?fields=sheets(properties(sheetId,title))`)
+  const tab = (metadata.sheets || []).find(item => item.properties?.title === DELETED_ROWS_SHEET_NAME)
+  if (!tab) return
+  await apiFetch(`${SHEETS_API}/${id}:batchUpdate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requests: [{ deleteDimension: { range: { sheetId: tab.properties.sheetId, dimension: 'ROWS', startIndex: index, endIndex: index + 1 } } }] }),
+  })
+}
 async function saveOne(character) {
   const prepared = await prepareCharacter(character)
+  const forceAppend = !!prepared._forceAppend
+  delete prepared._forceAppend
   const legacyId = String(prepared.legacyId || prepared.id || `CHR-${Date.now()}`)
   const id = await ensureSpreadsheet()
   const categories = partitionCharacter(prepared)
-  const categoryNames = ['basic_info_json', 'attributes_json', 'skills_json', 'story_json', 'items_weapons_json', 'extra_json', 'images_json']
+  const categoryNames = ['basic_info_json', 'attributes_skills_json', 'story_items_json', 'extra_json', 'images_json']
   const oversized = categories.findIndex(value => value.length > 49000)
-  if (oversized >= 0) {
-    throw new Error(`角色「${prepared.name || '未命名角色'}」的「${categoryNames[oversized]}」有 ${categories[oversized].length.toLocaleString()} 個字元，接近 Google Sheets 每格 50,000 字元上限。這次尚未寫入角色資料；請檢查該分類是否含有重複的原始 JSON。`)
-  }
-  const values = [[legacyId, String(prepared.name || '未命名角色'), ...categories, new Date().toISOString(), ...Array(17).fill('')]]
-  // 編輯時沿用已知資料列，只讀取該角色一列取得舊圖片 ID；不掃描整張表。
-  // 新增時直接使用 Sheets values.append，讓 Google 找到表格末端並回傳實際新增列。
+  if (oversized >= 0) throw new Error(`角色「${prepared.name || '未命名角色'}」的「${categoryNames[oversized]}」有 ${categories[oversized].length.toLocaleString()} 個字元，接近 Google Sheets 每格 50,000 字元上限。這次尚未寫入角色資料。`)
+  const createdAt = String(prepared.createdAt || new Date().toISOString())
+  const now = new Date().toISOString()
+  const values = [[legacyId, String(prepared.name || '未命名角色'), ...categories, now, createdAt, ...Array(18).fill('')]]
   let rowNumber = Number(prepared.cloudDbId) || 0
   let existing = null
   let writeResult
   try {
     if (rowNumber >= 2) {
-      const oldRange = sheetRange(`A${rowNumber}:J${rowNumber}`)
+      const oldRange = sheetRange(`A${rowNumber}:AA${rowNumber}`)
       const oldResult = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(oldRange)}`)
       const oldValues = oldResult.values?.[0] || []
       if (String(oldValues[0] || '') === legacyId) {
         existing = { rowNumber, id: String(oldValues[0]), title: oldValues[1] || '', content: cleanForStorage(combineCategoryCells(oldValues)) || {}, _rawValues: oldValues }
-      } else {
-        rowNumber = 0
-      }
+      } else rowNumber = 0
     }
     if (existing) {
-      // 編輯時只寫入真正變動的分類欄位，避免每次都覆寫整列 JSON。
-      // A:J 對應 ID、名稱、七個分類欄位、更新時間。
       const oldRowValues = existing._rawValues || []
-      const columnLetters = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']
-      const changedData = []
-      for (let index = 1; index <= 9; index++) {
-        const nextValue = String(values[0][index] ?? '')
-        const oldValue = String(oldRowValues[index] ?? '')
-        // J 是更新時間；只有資料內容真的有變動時才寫入新的時間戳。
-        if (index === 9 || nextValue !== oldValue) {
-          changedData.push({ range: sheetRange(`${columnLetters[index - 1]}${rowNumber}`), values: [[values[0][index]]] })
-        }
+      const isNewSchema = isIsoTimestamp(String(oldRowValues[7] || ''))
+      const oldCreatedAt = isNewSchema ? String(oldRowValues[8] || createdAt) : String(oldRowValues[10] || existing.content?.createdAt || createdAt)
+      const oldUpdatedAt = isNewSchema ? String(oldRowValues[7] || '') : String(oldRowValues[9] || existing.content?.updatedAt || '')
+      const comparable = value => {
+        const copy = { ...(cleanForStorage(value) || {}) }
+        for (const key of ['updatedAt', 'createdAt', 'cloudDbId', '_cloudImageMap']) delete copy[key]
+        const sort = v => Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sort(v[k])])) : v
+        return JSON.stringify(sort(copy))
       }
-      if (changedData.length) {
-        writeResult = await apiFetch(`${SHEETS_API}/${id}/values:batchUpdate`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ valueInputOption: 'RAW', data: changedData }),
+      const contentChanged = comparable(existing.content) !== comparable(prepared)
+      values[0][7] = contentChanged ? now : (oldUpdatedAt || now)
+      values[0][8] = oldCreatedAt
+      if (!isNewSchema) {
+        // 舊格式在編輯時遷移成合併欄位格式，保留建立日期與未變更時的更新日期。
+        writeResult = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(sheetRange(`A${rowNumber}:AA${rowNumber}`))}?valueInputOption=RAW`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
         })
       } else {
-        writeResult = { updates: { updatedRows: 0, updatedRange: `${SHEET_NAME}!A${rowNumber}:J${rowNumber}` } }
+        const columnLetters = ['B', 'C', 'D', 'E', 'F', 'G', 'H']
+        const changedData = []
+        for (let index = 1; index <= 6; index++) {
+          if (String(values[0][index] ?? '') !== String(oldRowValues[index] ?? '')) changedData.push({ range: sheetRange(`${columnLetters[index - 1]}${rowNumber}`), values: [[values[0][index]]] })
+        }
+        if (contentChanged) changedData.push({ range: sheetRange(`H${rowNumber}`), values: [[values[0][7]]] })
+        if (changedData.length) {
+          writeResult = await apiFetch(`${SHEETS_API}/${id}/values:batchUpdate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ valueInputOption: 'RAW', data: changedData }) })
+        } else writeResult = { updates: { updatedRows: 0, updatedRange: `${SHEET_NAME}!A${rowNumber}:I${rowNumber}` } }
       }
     } else {
-      const appendRange = sheetRange('A:AA')
-      writeResult = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(appendRange)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
-      })
-      const updatedRange = String(writeResult?.updates?.updatedRange || '')
-      const match = updatedRange.match(/![A-Z]+(\d+):/i)
-      rowNumber = match ? Number(match[1]) : 0
-      if (!rowNumber || Number(writeResult?.updates?.updatedRows || 0) < 1) {
-        throw new Error('Google Sheets 未回傳有效的新增資料列，請重新載入角色清單確認是否已新增，避免重複點擊再次建立。')
+      rowNumber = forceAppend ? 0 : await claimReusableDeletedRow(id)
+      if (rowNumber >= 2) {
+        writeResult = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(sheetRange(`A${rowNumber}:AA${rowNumber}`))}?valueInputOption=RAW`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
+        })
+      } else {
+        writeResult = await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(sheetRange('A:AA'))}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
+        })
+        const updatedRange = String(writeResult?.updates?.updatedRange || '')
+        const match = updatedRange.match(/![A-Z]+(\d+):/i)
+        rowNumber = match ? Number(match[1]) : 0
       }
+      if (!rowNumber || (Number(writeResult?.updates?.updatedRows || 0) < 1 && !writeResult?.updatedRange)) throw new Error('Google Sheets 未回傳有效的新增資料列，請重新載入角色清單確認是否已新增，避免重複點擊再次建立。')
     }
   } catch (error) {
     throw new Error(`Google 試算表寫入失敗。圖片可能已上傳，但角色文字尚未儲存。${error?.message ? ` Google API 回覆：${error.message}` : ''}`)
   }
-
-  // 保留必要的寫入確認；若編輯前後內容完全相同，使用已讀取的同一列資料即可，不再多打一個 GET。
-  const noContentChange = !!existing && values[0].slice(0, 9).every((value, index) => String(value ?? '') === String(existing._rawValues?.[index] ?? ''))
-  const verifyRange = sheetRange(`A${rowNumber}:J${rowNumber}`)
+  const noContentChange = !!existing && isIsoTimestamp(String(existing._rawValues?.[7] || '')) && values[0].slice(0, 7).every((value, index) => String(value ?? '') === String(existing._rawValues?.[index] ?? ''))
+  const verifyRange = sheetRange(`A${rowNumber}:I${rowNumber}`)
   const verifyResult = noContentChange ? { values: [existing._rawValues] } : await apiFetch(`${SHEETS_API}/${id}/values/${encodeSheetRange(verifyRange)}`)
   const verifiedValues = verifyResult.values?.[0] || []
   if (String(verifiedValues[0] || '') !== legacyId) {
-    const range = writeResult?.updates?.updatedRange || '未知範圍'
     const targetUrl = `https://docs.google.com/spreadsheets/d/${id}/edit`
-    throw new Error(`Google API 回報寫入範圍「${range}」，但重新讀取時找不到角色 ID「${legacyId}」。本次實際使用的試算表是：${targetUrl}，分頁「${SHEET_NAME}」。請直接開啟這個連結，避免查看到另一份同名試算表。`)
+    throw new Error(`Google API 回報寫入範圍「${writeResult?.updates?.updatedRange || '未知範圍'}」，但重新讀取時找不到角色 ID「${legacyId}」。本次實際使用的試算表是：${targetUrl}，分頁「${SHEET_NAME}」。`)
   }
-  const confirmed = {
-    rowNumber, id: legacyId,
-    title: verifiedValues[1] || '未命名角色',
-    content: cleanForStorage(combineCategoryCells(verifiedValues)) || {},
-    updatedAt: verifiedValues[9] || '',
-  }
-  if (!confirmed.content || Object.keys(confirmed.content).length === 0) {
-    throw new Error(`試算表中找到角色 ID「${legacyId}」，但角色 JSON 分類欄位是空的。請確認試算表 C:I 欄未被手動調整。`)
-  }
-
+  if (!existing && !forceAppend && rowNumber >= 2) await removeDeletedRowRecord(id, rowNumber)
+  const confirmed = { rowNumber, id: legacyId, title: verifiedValues[1] || '未命名角色', content: cleanForStorage(combineCategoryCells(verifiedValues)) || {}, updatedAt: verifiedValues[7] || '' }
+  if (!confirmed.content || Object.keys(confirmed.content).length === 0) throw new Error(`試算表中找到角色 ID「${legacyId}」，但角色 JSON 分類欄位是空的。`)
   let imageCleanupWarning = ''
   if (existing) {
     const previousImageIds = collectDriveImageIds(existing.content)
@@ -910,9 +1000,9 @@ async function saveOne(character) {
     const cleanupResults = await Promise.allSettled(removableImageIds.map(fileId => apiFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' })))
     await Promise.all(removableImageIds.map(fileId => deleteCachedImageBlob(fileId)))
     const failures = cleanupResults.filter(result => result.status === 'rejected')
-    if (failures.length) imageCleanupWarning = `角色資料已保存，但有 ${failures.length} 張已移除的圖片未能從 Google Drive 刪除。請確認 Drive 權限；詳情請查看瀏覽器主控台。`
+    if (failures.length) imageCleanupWarning = `角色資料已保存，但有 ${failures.length} 張已移除的圖片未能從 Google Drive 刪除。請確認 Drive 權限。`
   }
-  const savedCharacter = { ...prepared, id: prepared.legacyId || legacyId, cloudDbId: rowNumber, name: prepared.name || confirmed.title }
+  const savedCharacter = { ...prepared, id: prepared.legacyId || legacyId, cloudDbId: rowNumber, name: prepared.name || confirmed.title, createdAt: prepared.createdAt || existing?.content?.createdAt || createdAt, updatedAt: confirmed.updatedAt }
   return { ok: true, id: legacyId, character: savedCharacter, ...(imageCleanupWarning ? { warning: imageCleanupWarning } : {}) }
 }
 
@@ -958,11 +1048,11 @@ export async function syncCharacters(action, payload, currentCharacters = []) {
     let rowNumber = Number(localMatch?.cloudDbId) || 0
     let row = null
     if (rowNumber >= 2) {
-      const range = sheetRange(`A${rowNumber}:J${rowNumber}`)
+      const range = sheetRange(`A${rowNumber}:K${rowNumber}`)
       const result = await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(range)}`)
       const values = result.values?.[0] || []
       if (String(values[0] || '') === legacyId) {
-        row = { rowNumber, id: legacyId, title: values[1] || '', content: cleanForStorage(combineCategoryCells(values)) || {} }
+        row = { rowNumber, id: legacyId, title: values[1] || '', content: { ...(cleanForStorage(combineCategoryCells(values)) || {}), ...((isIsoTimestamp(String(values[7] || '')) ? values[8] : values[10]) ? { createdAt: isIsoTimestamp(String(values[7] || '')) ? values[8] : values[10] } : {}), ...((isIsoTimestamp(String(values[7] || '')) ? values[7] : values[9]) ? { updatedAt: isIsoTimestamp(String(values[7] || '')) ? values[7] : values[9] } : {}) } }
       }
     }
     if (!row) {
@@ -970,13 +1060,83 @@ export async function syncCharacters(action, payload, currentCharacters = []) {
       row = rows.find(item => item.id === legacyId || item.content?.legacyId === legacyId || item.content?.id === legacyId)
     }
     if (!row) return { ok: true, deletedImages: 0 }
-    // 清空該列而非刪除整個 row，避免其餘角色的 cloudDbId 全部位移；空白列不影響清單讀取。
+    // 先將完整角色資料與原列號放入回收桶、另記錄刪除列號，再清空角色列。
+    // 圖片保留至回收桶清理期限，避免回收期間角色圖片失效。
+    const deletedAt = new Date().toISOString()
+    await appendAuxRow(RECYCLE_SHEET_NAME, [deletedAt, row.rowNumber, row.id, row.title,
+      JSON.stringify({ ...(row.content || {}), id: row.id, name: row.title, cloudDbId: row.rowNumber }),
+      row.content?.createdAt || '', row.content?.updatedAt || deletedAt, ''])
+    await appendAuxRow(DELETED_ROWS_SHEET_NAME, [deletedAt, row.rowNumber, row.id, row.title, ''])
+    // 清空該列而非刪除整個 row，避免其餘角色的 cloudDbId 全部位移。
     const clearRange = sheetRange(`A${row.rowNumber}:AA${row.rowNumber}`)
     await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(clearRange)}:clear`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
     })
-    const imageCleanup = await deleteCharacterImages(row)
-    return { ok: true, deletedImages: imageCleanup.deleted, warning: imageCleanup.warning }
+    return { ok: true, deletedImages: 0, warning: '角色已移至回收桶；圖片保留以供復原。' }
+  }
+  if (action === 'listRecycleBin') {
+    await pruneExpiredRecycleRows(spreadsheetId)
+    const result = await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(`${RECYCLE_SHEET_NAME}!A1:H`)}`)
+    const rows = result.values || []
+    return rows.slice(1).map((row, index) => {
+      let character = {}
+      try { character = JSON.parse(String(row[4] || '{}')) } catch { character = {} }
+      return { recycleRowNumber: index + 2, deletedAt: String(row[0] || ''), originalRow: Number(row[1] || 0), id: String(row[2] || ''), title: String(row[3] || character.name || '未命名角色'), character }
+    }).filter(item => item.id)
+  }
+  if (action === 'permanentDelete') {
+    const wantedId = String(payload?.id || '')
+    const recycleRowNumber = Number(payload?.recycleRowNumber) || 0
+    const result = await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(`${RECYCLE_SHEET_NAME}!A1:H`)}`)
+    const rows = result.values || []
+    let index = -1, row = null
+    for (let i = 1; i < rows.length; i++) {
+      const candidate = rows[i] || []
+      if (recycleRowNumber && i + 1 !== recycleRowNumber) continue
+      if (wantedId && String(candidate[2] || '') !== wantedId) continue
+      index = i; row = candidate; break
+    }
+    if (index < 1 || !row) throw new Error('回收桶中找不到要永久刪除的角色。')
+    let content = {}
+    try { content = JSON.parse(String(row[4] || '{}')) } catch { /* still remove damaged entry */ }
+    const cleanup = await deleteCharacterImages({ content })
+    const metadata = await apiFetch(`${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title))`)
+    const tab = (metadata.sheets || []).find(item => item.properties?.title === RECYCLE_SHEET_NAME)
+    if (tab) await apiFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests: [{ deleteDimension: { range: { sheetId: tab.properties.sheetId, dimension: 'ROWS', startIndex: index, endIndex: index + 1 } } }] }),
+    })
+    return { ok: true, deletedImages: cleanup.deleted, warning: cleanup.warning || '已永久刪除回收桶資料與其圖片。' }
+  }
+  if (action === 'restore') {
+    const recycleRowNumber = Number(payload?.recycleRowNumber) || 0
+    const wantedId = String(payload?.id || '')
+    const result = await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${encodeSheetRange(`${RECYCLE_SHEET_NAME}!A1:H`)}`)
+    const rows = result.values || []
+    let index = -1
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i] || []
+      if (recycleRowNumber && i + 1 !== recycleRowNumber) continue
+      if (wantedId && String(row[2] || '') !== wantedId) continue
+      if (String(row[7] || '').trim().toLowerCase() === 'restored') continue
+      index = i; break
+    }
+    if (index < 1) throw new Error('回收桶中找不到要復原的角色，或該角色已經復原。')
+    const recycleRow = rows[index] || []
+    let restored
+    try { restored = JSON.parse(String(recycleRow[4] || '{}')) } catch { throw new Error('回收桶內的角色 JSON 損壞，無法安全復原。') }
+    restored.id = restored.legacyId || recycleRow[2]
+    restored.name = restored.name || recycleRow[3] || '未命名角色'
+    delete restored.cloudDbId
+    restored._forceAppend = true
+    const saved = await saveOne(restored)
+    const metadata = await apiFetch(`${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title))`)
+    const tab = (metadata.sheets || []).find(item => item.properties?.title === RECYCLE_SHEET_NAME)
+    if (tab) await apiFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests: [{ deleteDimension: { range: { sheetId: tab.properties.sheetId, dimension: 'ROWS', startIndex: index, endIndex: index + 1 } } }] }),
+    })
+    return { ok: true, restored: saved.character, warning: '角色已復原至角色清單底部。' }
   }
   if (action === 'import' && Array.isArray(payload)) {
     const results = []

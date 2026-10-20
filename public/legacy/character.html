@@ -429,12 +429,19 @@ function navigateToGallery(){const target=new URL(location.href);target.pathname
 function isYouTubeUrl(value){try{const u=new URL(String(value||'').trim());const host=u.hostname.toLowerCase().replace(/^www\./,'').replace(/^m\./,'');return /^https?:$/.test(u.protocol)&&(host==='youtube.com'||host.endsWith('.youtube.com')||host==='youtu.be')&&(!!u.searchParams.get('v')||/^\/(shorts|embed|live)\//i.test(u.pathname)||host==='youtu.be')}catch{return false}}
 function getYouTubeVideoId(value){try{const u=new URL(String(value||'').trim());if(/^youtu\.be$/i.test(u.hostname))return u.pathname.split('/').filter(Boolean)[0]||'';return u.searchParams.get('v')||u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/i)?.[1]||''}catch{return ''}}
 function normalizeDocumentLinks(value){return (Array.isArray(value)?value:[]).map(item=>typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:String(item?.name||item?.title||'')}).filter(item=>item.url.trim())}
-function renderDocumentLinkRows(value){const rows=(Array.isArray(value)?value:[]).map(item=>{const name=typeof item==='string'?'':String(item?.name||item?.title||'');return typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:/^(Google 文件|Google 試算表|Google Drive 文件)$/i.test(name.trim())?'':name}});if(!rows.length)rows.push({url:'',name:''});return rows.map((item,i)=>`<div class="document-link-row"><input class="document-url" type="url" data-index="${i}" value="${esc(item.url)}" placeholder="貼上 Google 文件或 YouTube 連結" onblur="resolveDocumentName(this)"><input class="document-name" type="text" data-index="${i}" value="${esc(item.name)}" placeholder="文件名稱（可自訂）" aria-label="文件名稱"><button class="danger document-remove" type="button" onclick="removeDocumentLinkRow(${i})" title="移除此連結">移除</button>${i===rows.length-1?`<button class="secondary document-add" type="button" onclick="addDocumentLinkRow()" title="新增連結欄位">＋</button>`:''}</div>`).join('')}
+function renderDocumentLinkRows(value){const rows=(Array.isArray(value)?value:[]).map(item=>{const name=typeof item==='string'?'':String(item?.name||item?.title||'');return typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:/^(Google 文件|Google 試算表|Google Drive 文件)$/i.test(name.trim())?'':name}});if(!rows.length)rows.push({url:'',name:''});return rows.map((item,i)=>`<div class="document-link-row"><input class="document-url" type="url" data-index="${i}" value="${esc(item.url)}" placeholder="貼上 Google 文件或 YouTube 連結" oninput="scheduleResolveDocumentName(this)" onblur="resolveDocumentName(this)"><input class="document-name" type="text" data-index="${i}" value="${esc(item.name)}" placeholder="文件名稱（可自訂）" aria-label="文件名稱"><button class="danger document-remove" type="button" onclick="removeDocumentLinkRow(${i})" title="移除此連結">移除</button>${i===rows.length-1?`<button class="secondary document-add" type="button" onclick="addDocumentLinkRow()" title="新增連結欄位">＋</button>`:''}</div>`).join('')}
 function collectDocumentLinkRows(){return Array.from(document.querySelectorAll('#documentLinkList .document-link-row')).map(row=>({url:row.querySelector('.document-url')?.value.trim()||'',name:row.querySelector('.document-name')?.value.trim()||''}))}
 function collectDocumentLinks(){return collectDocumentLinkRows().filter(item=>/^https:\/\/(docs\.google\.com|drive\.google\.com)\//i.test(item.url)||isYouTubeUrl(item.url))}
 function addDocumentLinkRow(){const host=$('documentLinkList');if(!host)return;editorDirty=true;const current=collectDocumentLinkRows();current.push({url:'',name:''});host.innerHTML=renderDocumentLinkRows(current);host.querySelector('.document-link-row:last-child .document-url')?.focus()}
 function removeDocumentLinkRow(index){editorDirty=true;const current=collectDocumentLinkRows();current.splice(index,1);$('documentLinkList').innerHTML=renderDocumentLinkRows(current)}
 async function waitForCharacterCloudBridge(timeoutMs=10000){const started=Date.now();while(Date.now()-started<timeoutMs){const bridge=getCharacterCloudBridge();if(bridge&&typeof bridge.getDriveFileInfo==='function')return bridge;await new Promise(resolve=>setTimeout(resolve,250));}const bridge=getCharacterCloudBridge();if(bridge&&typeof bridge.getDriveFileInfo!=='function'){console.warn('[CCR] 已找到雲端橋接物件，但它沒有 getDriveFileInfo 方法。請確認 React 主應用程式 src/App.jsx 已更新並重新啟動 Vite。',{bridgeVersion:bridge.bridgeVersion||'未標示',availableMethods:Object.keys(bridge).filter(key=>typeof bridge[key]==='function'),...getCharacterCloudBridgeDiagnostics()});return null;}return bridge&&typeof bridge.getDriveFileInfo==='function'?bridge:null;}
+const documentNameTimers=new WeakMap();
+function scheduleResolveDocumentName(input){
+ if(!input)return;const old=documentNameTimers.get(input);if(old)clearTimeout(old);
+ const value=String(input.value||'').trim();if(!isYouTubeUrl(value)&&!/^https:\/\/(?:docs\.google\.com|drive\.google\.com)\//i.test(value))return;
+ const timer=setTimeout(()=>{resolveDocumentName(input,{silent:true}).then(result=>{if(result?.ok&&!result.stale){const row=input.closest('.document-link-row');const name=row?.querySelector('.document-name');if(name){name.dispatchEvent(new Event('input',{bubbles:true}));name.dispatchEvent(new Event('change',{bubbles:true}));}}});},350);
+ documentNameTimers.set(input,timer);
+}
 async function resolveDocumentName(urlInput, options={}){const input=typeof urlInput==='string'?null:urlInput;const clean=String(input?input.value:urlInput||'').trim();const silent=!!options.silent;
  if(isYouTubeUrl(clean)){
   const row=input?.closest('.document-link-row')||Array.from(document.querySelectorAll('#documentLinkList .document-link-row')).find(item=>item.querySelector('.document-url')?.value.trim()===clean);
@@ -499,6 +506,13 @@ function updateFavoriteToggleUI(){
  const icon=label.querySelector('.favorite-toggle-heart');if(icon)icon.textContent=active?'♥':'♡';
 }
 
+function renderImportedStorySections(character){
+ const scenarios=Array.isArray(character?.scenarioHistory)?character.scenarioHistory:[];
+ const people=Array.isArray(character?.relatedPeople)?character.relatedPeople:[];
+ const scenarioHtml=scenarios.length?scenarios.map(item=>`<article class="settings-row" style="display:block"><strong>${esc(item.name||'')}</strong><p>${esc([item.date,item.kp?'KP：'+item.kp:'',item.reward?'獎勵：'+item.reward:''].filter(Boolean).join(' · '))}</p>${item.description?`<p>${esc(item.description)}</p>`:''}</article>`).join(''):'<p class="tiny">目前沒有已填寫的劇本經歷。</p>';
+ const peopleHtml=people.length?people.map(item=>`<article class="settings-row" style="display:block"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><strong style="font-weight:800;font-size:15px">${esc(item.name||'')}</strong>${item.spreadsheetUrl?`<a href="${esc(item.spreadsheetUrl)}" target="_blank" rel="noopener noreferrer">試算表 ↗</a>`:''}</div><div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:7px">${item.description?`<span>${esc(item.description)}</span>`:''}${item.feelingsTrauma?`<span><b>感情／創傷：</b>${esc(item.feelingsTrauma)}</span>`:''}${item.encounterModule?`<span><b>相遇模組：</b>${esc(item.encounterModule)}</span>`:''}</div></article>`).join(''):'<p class="tiny">目前沒有已填寫的調查員同伴或關係人。</p>';
+ return `<div class="form-section full"><h3>劇本經歷</h3><p>只顯示實際填寫的劇本資料，不顯示試算表範例列或空白預設值。</p></div><div class="field full" style="display:grid;gap:8px">${scenarioHtml}</div><div class="form-section full"><h3>調查員同伴及關係人</h3><p>不顯示玩家名稱；人物名稱會以粗體顯示。</p></div><div class="field full" style="display:grid;gap:8px">${peopleHtml}</div>`;
+}
 function openEditor(id){
  editorOpened=true;
  if(!isEditorPage){
@@ -509,12 +523,13 @@ function openEditor(id){
   return;
  }
  editingId=id||null;editorDirty=false;editorSaving=false;discardingEditorChanges=false;
- const c=(id?characters.find(x=>x.id===id):null)||{name:'',alias:'',work:'',type:'自訂角色',system:'',occupation:'',age:'',gender:'',player:'',nationality:'',birthplace:'',residence:'',images:[],sourceUrl:'',documentLinks:[],description:'',backstory:'',personality:'',beliefs:'',importantPeople:'',importantPlaces:'',specialAbilities:'',injuries:'',possessions:'',items:'',phobias:'',tags:[],favorite:false,category:'',notes:'',attributes:{},skills:{}};
+ const c=(id?characters.find(x=>x.id===id):null)||{name:'',alias:'',work:'',type:'自訂角色',system:'',occupation:'',age:'',gender:'',player:'',nationality:'',birthplace:'',residence:'',images:[],sourceUrl:'',documentLinks:[],description:'',backstory:'',personality:'',beliefs:'',importantPeople:'',importantPlaces:'',specialAbilities:'',injuries:'',possessions:'',items:'',phobias:'',tags:[],favorite:false,category:'',notes:'',attributes:{},skills:{},scenarioHistory:[],relatedPeople:[]};
  window._editingImages=effectiveImages(c).slice();
  openModal('角色頁面',`
  <section class="image-editor-panel"><div class="image-editor-heading"><div><strong>角色圖片</strong><div class="image-help">上方一次顯示一張；可左右滑動或按箭頭切換，最多 10 張。</div></div></div><div id="imageManager" class="image-manager"></div><div class="image-upload-row"><label class="image-upload-button secondary" for="f_imageFiles">＋ 上傳圖片（可多選）</label><input class="hidden" id="f_imageFiles" type="file" accept="image/*" multiple onchange="handleImageFiles(this.files)"></div></section>
  <div class="field" style="margin-bottom:15px"><label>角色試算表連結</label><input id="f_sourceUrl" value="${esc(c.sourceUrl)}" placeholder="貼上公開可讀的 Google 試算表角色卡連結"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="secondary" type="button" onclick="fetchCharacterLink()">↻ 讀取連結並自動填入</button><span id="fetchStatus" class="status" style="align-self:center">只讀取角色資料；圖片請在上方手動上傳</span></div><small>試算表連結只用來讀取角色文字資料；不會自動抓取試算表圖片。</small></div>
  <div class="field full" style="margin-bottom:15px"><label>相關 Google 文件與 YouTube 影片</label><div id="documentLinkList" class="document-link-list">${renderDocumentLinkRows(c.documentLinks)}</div><small>貼上 Google 文件或 YouTube 影片連結；離開連結欄位時會嘗試自動讀取名稱。每個連結都會顯示在角色卡片旁對應的按鈕。</small></div>
+ <div id="importedStorySections" class="form-grid">${renderImportedStorySections(c)}</div>
  <div class="form-grid">
  <div class="field"><label>角色名稱 *</label><input id="f_name" value="${esc(c.name)}" placeholder="角色姓名"></div>
  <div class="field"><label>職業／身份</label><input id="f_occupation" value="${esc(c.occupation)}"></div>
@@ -548,6 +563,8 @@ async function saveCharacter(){
  // 防止連點、Enter 事件或重複事件監聽同時觸發多筆新增。
  if(editorSaving)return;
  editorSaving=true;
+ const pendingDocumentUrls=Array.from(document.querySelectorAll('#documentLinkList .document-url')).filter(input=>input.value.trim());
+ if(pendingDocumentUrls.length)await Promise.all(pendingDocumentUrls.map(input=>resolveDocumentName(input,{silent:true})));
  const saveButton=document.getElementById('saveCharacterBtn');
  if(saveButton){saveButton.disabled=true;saveButton.textContent='正在儲存…';saveButton.setAttribute('aria-busy','true')}
  const releaseSaveButton=()=>{editorSaving=false;if(saveButton){saveButton.disabled=false;saveButton.textContent='儲存角色';saveButton.removeAttribute('aria-busy')}};
@@ -557,7 +574,7 @@ async function saveCharacter(){
  const old=editingId?characters.find(x=>x.id===editingId):null;
  const rawEditedImages=(window._editingImages||[]).slice();
  const editedImages=rawEditedImages.filter((image,index,list)=>image&&list.indexOf(image)===index);
- const c={...(old||{}),id:old?.id||('CHR-'+Date.now().toString().slice(-8)),name,alias:old?.alias||'',occupation:val('occupation'),system:val('system'),type:old?.type||'自訂角色',work:old?.work||'',age:val('age'),gender:val('gender'),player:old?.player||'',nationality:old?.nationality||'',birthplace:val('birthplace'),residence:val('residence'),items:val('items'),sourceUrl:val('sourceUrl'),documentLinks:collectDocumentLinks(),images:[...new Set(editedImages.filter(image=>typeof image==='string'&&image.trim()))],tags:val('tags').split(/[,，、]/).map(x=>x.trim()).filter(Boolean),description:val('description'),backstory:val('backstory'),personality:val('personality'),beliefs:val('beliefs'),importantPeople:val('importantPeople'),importantPlaces:val('importantPlaces'),specialAbilities:old?.specialAbilities||'',injuries:val('injuries'),possessions:val('possessions'),phobias:val('phobias'),notes:val('notes'),favorite:$('f_favorite').checked,category:val('category'),attributes:collectCharacterDataEntries("attributes",old?.attributes||window._pendingFetchedCharacter?.attributes||{}),skills:collectCharacterDataEntries("skills",old?.skills||window._pendingFetchedCharacter?.skills||{}),rawCharacter:(()=>{const t=val('rawCharacter').trim();if(t){try{return JSON.parse(t)}catch(e){toast('完整原始資料不是有效 JSON，已保留原本資料');return old?.rawCharacter||window._pendingFetchedCharacter?.rawCharacter||null}}return old?.rawCharacter||window._pendingFetchedCharacter?.rawCharacter||null})(),rawSourceCells:old?.rawSourceCells||window._pendingFetchedCharacter?.rawSourceCells||null,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
+ const c={...(old||{}),id:old?.id||('CHR-'+Date.now().toString().slice(-8)),name,alias:old?.alias||'',occupation:val('occupation'),system:val('system'),type:old?.type||'自訂角色',work:old?.work||'',age:val('age'),gender:val('gender'),player:old?.player||'',nationality:old?.nationality||'',birthplace:val('birthplace'),residence:val('residence'),items:val('items'),sourceUrl:val('sourceUrl'),documentLinks:collectDocumentLinks(),images:[...new Set(editedImages.filter(image=>typeof image==='string'&&image.trim()))],tags:val('tags').split(/[,，、]/).map(x=>x.trim()).filter(Boolean),description:val('description'),backstory:val('backstory'),personality:val('personality'),beliefs:val('beliefs'),importantPeople:val('importantPeople'),importantPlaces:val('importantPlaces'),specialAbilities:old?.specialAbilities||'',injuries:val('injuries'),possessions:val('possessions'),phobias:val('phobias'),notes:val('notes'),favorite:$('f_favorite').checked,category:val('category'),attributes:collectCharacterDataEntries("attributes",old?.attributes||window._pendingFetchedCharacter?.attributes||{}),skills:collectCharacterDataEntries("skills",old?.skills||window._pendingFetchedCharacter?.skills||{}),rawCharacter:(()=>{const t=val('rawCharacter').trim();if(t){try{return JSON.parse(t)}catch(e){toast('完整原始資料不是有效 JSON，已保留原本資料');return old?.rawCharacter||window._pendingFetchedCharacter?.rawCharacter||null}}return old?.rawCharacter||window._pendingFetchedCharacter?.rawCharacter||null})(),rawSourceCells:old?.rawSourceCells||window._pendingFetchedCharacter?.rawSourceCells||null,scenarioHistory:old?.scenarioHistory||window._pendingFetchedCharacter?.scenarioHistory||[],relatedPeople:old?.relatedPeople||window._pendingFetchedCharacter?.relatedPeople||[],createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
  if(old){characters=characters.map(x=>x.id===old.id?c:x)}else{characters.unshift(c)}
  saveLocal();window._pendingFetchedCharacter=null;
  toast('正在儲存角色資料，請稍候…');
@@ -567,19 +584,19 @@ async function saveCharacter(){
  }).catch(error=>{if(!old)editingId=c.id;releaseSaveButton();toast('儲存失敗：'+(error?.message||String(error)))});
 }
 async function deleteCharacter(id){
- if(!confirm('確定要刪除這張角色卡？此角色的 Google Drive 圖片也會一併刪除。此操作無法復原。'))return;
+ if(!confirm('確定要將這張角色卡移至回收桶嗎？你可以在設定中的回收桶復原，或之後永久刪除。'))return;
  characters=characters.filter(c=>c.id!==id);saveLocal();cloudLoadVersion++;
  if(isEditorPage){
-  toast('正在刪除角色與雲端圖片…');
+  toast('正在將角色移至回收桶…');
   const result=await syncIfConfigured('delete',{id});
   if(!result?.ok){toast('雲端刪除未完成，請確認網路後重試。');return;}
   if(window.opener&&!window.opener.closed){window.close();setTimeout(()=>{if(!window.closed)navigateToGallery()},150)}else navigateToGallery();
   return;
  }
- closeModal();render();toast('正在同步刪除…');
+ closeModal();render();toast('正在將角色移至回收桶…');
  const result=await syncIfConfigured('delete',{id});
  if(!result?.ok){await loadCloudCharacters();return;}
- if(result.warning)toast(result.warning);else toast('角色已刪除，清單已同步');
+ if(result.warning)toast(result.warning);else toast('角色已移至回收桶');
 }
 function toggleFavorite(id){const target=characters.find(c=>String(c.id)===String(id));if(!target)return;const nextFavorite=!isFavorite(target.favorite);characters=characters.map(c=>String(c.id)===String(id)?{...c,favorite:nextFavorite,updatedAt:new Date().toISOString()}:c);saveLocal();render();syncIfConfigured('upsert',{id})}
 async function syncIfConfigured(action,payload){

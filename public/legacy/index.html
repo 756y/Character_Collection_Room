@@ -461,11 +461,18 @@ function navigateToGallery(){const target=new URL(location.href);target.pathname
 function isYouTubeUrl(value){try{const u=new URL(String(value||'').trim());const host=u.hostname.toLowerCase().replace(/^www\./,'').replace(/^m\./,'');return /^https?:$/.test(u.protocol)&&(host==='youtube.com'||host.endsWith('.youtube.com')||host==='youtu.be')&&(!!u.searchParams.get('v')||/^\/(shorts|embed|live)\//i.test(u.pathname)||host==='youtu.be')}catch{return false}}
 function getYouTubeVideoId(value){try{const u=new URL(String(value||'').trim());if(/^youtu\.be$/i.test(u.hostname))return u.pathname.split('/').filter(Boolean)[0]||'';return u.searchParams.get('v')||u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/i)?.[1]||''}catch{return ''}}
 function normalizeDocumentLinks(value){return (Array.isArray(value)?value:[]).map(item=>typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:String(item?.name||item?.title||'')}).filter(item=>item.url.trim())}
-function renderDocumentLinkRows(value){const rows=(Array.isArray(value)?value:[]).map(item=>{const name=typeof item==='string'?'':String(item?.name||item?.title||'');return typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:/^(Google 文件|Google 試算表|Google Drive 文件)$/i.test(name.trim())?'':name}});if(!rows.length)rows.push({url:'',name:''});return rows.map((item,i)=>`<div class="document-link-row"><input class="document-url" type="url" data-index="${i}" value="${esc(item.url)}" placeholder="貼上 Google 文件或 YouTube 連結" onblur="resolveDocumentName(this)"><input class="document-name" type="text" data-index="${i}" value="${esc(item.name)}" placeholder="文件名稱（可自訂）" aria-label="文件名稱"><button class="danger document-remove" type="button" onclick="removeDocumentLinkRow(${i})" title="移除此連結">移除</button>${i===rows.length-1?`<button class="secondary document-add" type="button" onclick="addDocumentLinkRow()" title="新增連結欄位">＋</button>`:''}</div>`).join('')}
+function renderDocumentLinkRows(value){const rows=(Array.isArray(value)?value:[]).map(item=>{const name=typeof item==='string'?'':String(item?.name||item?.title||'');return typeof item==='string'?{url:item,name:''}:{url:String(item?.url||item?.link||''),name:/^(Google 文件|Google 試算表|Google Drive 文件)$/i.test(name.trim())?'':name}});if(!rows.length)rows.push({url:'',name:''});return rows.map((item,i)=>`<div class="document-link-row"><input class="document-url" type="url" data-index="${i}" value="${esc(item.url)}" placeholder="貼上 Google 文件或 YouTube 連結" oninput="scheduleResolveDocumentName(this)" onblur="resolveDocumentName(this)"><input class="document-name" type="text" data-index="${i}" value="${esc(item.name)}" placeholder="文件名稱（可自訂）" aria-label="文件名稱"><button class="danger document-remove" type="button" onclick="removeDocumentLinkRow(${i})" title="移除此連結">移除</button>${i===rows.length-1?`<button class="secondary document-add" type="button" onclick="addDocumentLinkRow()" title="新增連結欄位">＋</button>`:''}</div>`).join('')}
 function collectDocumentLinkRows(){return Array.from(document.querySelectorAll('#documentLinkList .document-link-row')).map(row=>({url:row.querySelector('.document-url')?.value.trim()||'',name:row.querySelector('.document-name')?.value.trim()||''}))}
 function collectDocumentLinks(){return collectDocumentLinkRows().filter(item=>/^https:\/\/(docs\.google\.com|drive\.google\.com)\//i.test(item.url)||isYouTubeUrl(item.url))}
 function addDocumentLinkRow(){const host=$('documentLinkList');if(!host)return;editorDirty=true;const current=collectDocumentLinkRows();current.push({url:'',name:''});host.innerHTML=renderDocumentLinkRows(current);host.querySelector('.document-link-row:last-child .document-url')?.focus()}
 function removeDocumentLinkRow(index){editorDirty=true;const current=collectDocumentLinkRows();current.splice(index,1);$('documentLinkList').innerHTML=renderDocumentLinkRows(current)}
+const documentNameTimers=new WeakMap();
+function scheduleResolveDocumentName(input){
+ if(!input)return;const old=documentNameTimers.get(input);if(old)clearTimeout(old);
+ const value=String(input.value||'').trim();if(!isYouTubeUrl(value)&&!/^https:\/\/(?:docs\.google\.com|drive\.google\.com)\//i.test(value))return;
+ const timer=setTimeout(()=>{resolveDocumentName(input,{silent:true}).then(result=>{if(result?.ok&&!result.stale){const row=input.closest('.document-link-row');const name=row?.querySelector('.document-name');if(name){name.dispatchEvent(new Event('input',{bubbles:true}));name.dispatchEvent(new Event('change',{bubbles:true}));}}});},350);
+ documentNameTimers.set(input,timer);
+}
 async function resolveDocumentName(urlInput, options={}){const input=typeof urlInput==='string'?null:urlInput;const clean=String(input?input.value:urlInput||'').trim();const silent=!!options.silent;
  if(isYouTubeUrl(clean)){
   const row=input?.closest('.document-link-row')||Array.from(document.querySelectorAll('#documentLinkList .document-link-row')).find(item=>item.querySelector('.document-url')?.value.trim()===clean);
@@ -572,6 +579,8 @@ function openEditor(id){
  bindEditorDirtyTracking();
 }
 async function saveCharacter(){
+ const pendingDocumentUrls=Array.from(document.querySelectorAll('#documentLinkList .document-url')).filter(input=>input.value.trim());
+ if(pendingDocumentUrls.length)await Promise.all(pendingDocumentUrls.map(input=>resolveDocumentName(input,{silent:true})));
  const val=id=>document.getElementById('f_'+id)?.value||'';
  const name=val('name').trim();if(!name){toast('請先填寫角色名稱');$('f_name').focus();return}
  if(editorSaving)return;
@@ -593,19 +602,19 @@ async function saveCharacter(){
  }
 }
 async function deleteCharacter(id){
- if(!confirm('確定要刪除這張角色卡？角色專屬且未被其他角色使用的 Google Drive 圖片也會一併刪除。此操作無法復原。'))return;
+ if(!confirm('確定要將這張角色卡移至回收桶嗎？你可以在設定中的回收桶復原，或之後永久刪除。'))return;
  characters=characters.filter(c=>c.id!==id);saveLocal();cloudLoadVersion++;
  if(isEditorPage){
-  toast('正在刪除角色與雲端圖片…');
+  toast('正在將角色移至回收桶…');
   const result=await syncIfConfigured('delete',{id});
   if(!result?.ok){toast('雲端刪除未完成，請確認網路後重試。');return;}
   if(window.opener&&!window.opener.closed){window.close();setTimeout(()=>{if(!window.closed)navigateToGallery()},150)}else navigateToGallery();
   return;
  }
- closeModal();render();toast('正在同步刪除…');
+ closeModal();render();toast('正在將角色移至回收桶…');
  const result=await syncIfConfigured('delete',{id});
  if(!result?.ok){await loadCloudCharacters();return;}
- if(result.warning)toast(result.warning);else toast('角色已刪除，清單已同步');
+ if(result.warning)toast(result.warning);else toast('角色已移至回收桶');
 }
 function toggleFavorite(id){const target=characters.find(c=>String(c.id)===String(id));if(!target)return;const nextFavorite=!isFavorite(target.favorite);characters=characters.map(c=>String(c.id)===String(id)?{...c,favorite:nextFavorite,updatedAt:new Date().toISOString()}:c);saveLocal();render();syncIfConfigured('upsert',{id})}
 async function syncIfConfigured(action,payload){
@@ -696,8 +705,35 @@ function requestAccountLogout(){
   else toast('目前頁面無法連結登入狀態，請回到收藏室首頁操作。');
  }catch(error){toast('無法登出，請回到收藏室首頁再試。')}
 }
+let recycleBinItems=[];
+function formatRecycleDate(value){if(!value)return '未知日期';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):d.toLocaleString();}
+function renderRecycleBin(items){
+ recycleBinItems=Array.isArray(items)?items:[];
+ if(!recycleBinItems.length)return '<div class="empty"><div class="emoji">🗑️</div><h3>回收桶是空的</h3><p>刪除的角色會先放在這裡，30 天後自動清除。</p></div><div class="modal-actions"><div></div><div class="right"><button class="primary" onclick="openSettings()">返回設定</button></div></div>';
+ return `<div class="settings-panel">${recycleBinItems.map((item,i)=>`<div class="settings-row"><div style="min-width:0;flex:1"><strong>${esc(item.title||item.character?.name||'未命名角色')}</strong><p>刪除時間：${esc(formatRecycleDate(item.deletedAt))}</p><p>原本資料列：${Number(item.originalRow)||'未知'}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="secondary" type="button" onclick="restoreRecycleCharacter(${i})">復原</button><button class="danger" type="button" onclick="permanentlyDeleteRecycleCharacter(${i})">永久刪除</button></div></div>`).join('')}<div class="modal-actions"><div></div><div class="right"><button class="secondary" onclick="openSettings()">返回設定</button></div></div></div>`;
+}
+async function openRecycleBin(){
+ openModal('回收桶','<div class="settings-panel"><p>正在讀取已刪除的角色…</p></div>');
+ const bridge=getCharacterCloudBridge();if(!bridge||typeof bridge.sync!=='function'){openModal('回收桶','<p>Google 雲端尚未連線，請重新整理並登入後再試。</p><div class="modal-actions"><div></div><div class="right"><button class="primary" onclick="openSettings()">返回設定</button></div></div>');return;}
+ try{const items=await bridge.sync('listRecycleBin',{},characters);openModal('回收桶',renderRecycleBin(items));}
+ catch(error){openModal('回收桶',`<p>讀取回收桶失敗：${esc(error?.message||String(error))}</p><div class="modal-actions"><div></div><div class="right"><button class="primary" onclick="openSettings()">返回設定</button></div></div>`);}
+}
+async function restoreRecycleCharacter(index){
+ const item=recycleBinItems[index];if(!item)return;
+ if(!confirm(`確定要復原「${item.title||'未命名角色'}」嗎？復原後會新增到角色清單最下方。`))return;
+ const bridge=getCharacterCloudBridge();if(!bridge)return;
+ try{const result=await bridge.sync('restore',{id:item.id,recycleRowNumber:item.recycleRowNumber},characters);if(result?.ok){characters=await bridge.list();saveLocal();render();toast('角色已復原至角色清單底部');await openRecycleBin();}else toast(result?.error||'復原失敗');}
+ catch(error){toast('復原失敗：'+(error?.message||String(error)));}
+}
+async function permanentlyDeleteRecycleCharacter(index){
+ const item=recycleBinItems[index];if(!item)return;
+ if(!confirm(`確定要永久刪除「${item.title||'未命名角色'}」嗎？這會刪除回收桶資料及該角色的專屬圖片，無法復原。`))return;
+ const bridge=getCharacterCloudBridge();if(!bridge)return;
+ try{const result=await bridge.sync('permanentDelete',{id:item.id,recycleRowNumber:item.recycleRowNumber},characters);if(result?.ok){toast(result.warning||'已永久刪除');await openRecycleBin();}else toast(result?.error||'永久刪除失敗');}
+ catch(error){toast('永久刪除失敗：'+(error?.message||String(error)));}
+}
 function openSettings(){
- openModal('設定',`<div class="settings-panel"><div class="settings-row"><div><strong>角色資料備份</strong><p>將目前這個瀏覽器儲存的角色資料匯出成 JSON 檔案。</p></div><button class="secondary" type="button" onclick="exportData();closeModal()">匯出備份</button></div><div class="settings-row"><div><strong>資料儲存方式</strong><p>角色資料與圖片會保存至目前 Google 帳號的 Google 試算表與 Drive，不會以瀏覽器本機儲存作為資料來源。</p></div><span class="settings-pill">雲端同步</span></div><div class="settings-row"><div><strong>圖片切換箭頭</strong><p>控制角色清單與角色頁面圖片兩側的切換箭頭。首次使用時，電腦版預設開啟、手機版預設關閉；手動調整後會記住你的選擇。</p></div><div class="arrow-setting-control"><label class="arrow-switch"><input id="showImageArrowsToggle" type="checkbox" onchange="setImageArrowPreference(this.checked)"><span class="arrow-switch-track"></span></label><span class="arrow-switch-label" id="showImageArrowsState">開啟</span></div></div><div class="settings-row"><div><strong>目前登入帳號</strong><p class="account-email">${esc(getCurrentAccountEmail())}</p></div><button class="danger" type="button" onclick="requestAccountLogout()">登出帳號</button></div><div class="modal-actions"><div></div><div class="right"><button class="primary" onclick="closeModal()">完成</button></div></div></div>`);
+ openModal('設定',`<div class="settings-panel"><div class="settings-row"><div><strong>回收桶</strong><p>查看已刪除的角色；可以復原，或確認後永久刪除角色與圖片。超過 30 天的資料會在下次連線時自動清理。</p></div><button class="secondary" type="button" onclick="openRecycleBin()">開啟回收桶</button></div><div class="settings-row"><div><strong>角色資料備份</strong><p>將目前這個瀏覽器儲存的角色資料匯出成 JSON 檔案。</p></div><button class="secondary" type="button" onclick="exportData();closeModal()">匯出備份</button></div><div class="settings-row"><div><strong>資料儲存方式</strong><p>角色資料與圖片會保存至目前 Google 帳號的 Google 試算表與 Drive，不會以瀏覽器本機儲存作為資料來源。</p></div><span class="settings-pill">雲端同步</span></div><div class="settings-row"><div><strong>圖片切換箭頭</strong><p>控制角色清單與角色頁面圖片兩側的切換箭頭。首次使用時，電腦版預設開啟、手機版預設關閉；手動調整後會記住你的選擇。</p></div><div class="arrow-setting-control"><label class="arrow-switch"><input id="showImageArrowsToggle" type="checkbox" onchange="setImageArrowPreference(this.checked)"><span class="arrow-switch-track"></span></label><span class="arrow-switch-label" id="showImageArrowsState">開啟</span></div></div><div class="settings-row"><div><strong>目前登入帳號</strong><p class="account-email">${esc(getCurrentAccountEmail())}</p></div><button class="danger" type="button" onclick="requestAccountLogout()">登出帳號</button></div><div class="modal-actions"><div></div><div class="right"><button class="primary" onclick="closeModal()">完成</button></div></div></div>`);
  const arrowToggle=document.getElementById('showImageArrowsToggle');if(arrowToggle){arrowToggle.checked=getImageArrowPreference();const state=document.getElementById('showImageArrowsState');if(state)state.textContent=arrowToggle.checked?'開啟':'關閉';}
 }
 function csvParse(text){

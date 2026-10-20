@@ -105,8 +105,8 @@ function orderCocAttributes(source){
   attrs[label]=value;
  }
  // CoC 的靈感檢定使用智力最終值；知識檢定使用教育最終值。
- if(attrs['教育']!==undefined&&attrs['教育']!=='')attrs['知識']=attrs['教育'];
- if(attrs['智力']!==undefined&&attrs['智力']!=='')attrs['靈感']=attrs['智力'];
+ if((attrs['知識']===undefined||attrs['知識']==='')&&attrs['教育']!==undefined&&attrs['教育']!=='')attrs['知識']=attrs['教育'];
+ if((attrs['靈感']===undefined||attrs['靈感']==='')&&attrs['智力']!==undefined&&attrs['智力']!=='')attrs['靈感']=attrs['智力'];
  const ordered={};
  const preferred=['力量','敏捷','意志','體質','外貌','教育','知識','體型','智力','靈感','幸運','HP','MP','SAN','MOV','DB','Build'];
  for(const key of preferred)if(Object.prototype.hasOwnProperty.call(attrs,key))ordered[key]=attrs[key];
@@ -127,6 +127,85 @@ function extractFinalCocAttributeCommands(raw){
   if(attrNames.has(canonical)||/屬性/.test(section))result[canonical]=Number(m[1]);
  }
  return result;
+}
+
+function buildRangeUrls(info,range){
+ const base='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(info.id)+'/gviz/tq?tqx=out:json';
+ const common='&range='+encodeURIComponent(range)+'&headers=0&_cr='+Date.now();
+ const urls=[];
+ if(info.gid)urls.push(base+'&gid='+encodeURIComponent(info.gid)+common);
+ urls.push(base+'&sheet='+encodeURIComponent('人物卡')+common);
+ urls.push(base+common);
+ return [...new Set(urls)];
+}
+function numericSheetCell(cell){
+ if(!cell)return null;
+ const raw=cell.v!==undefined&&cell.v!==null?cell.v:(cell.f!==undefined?cell.f:'');
+ const text=String(raw??'').trim().replace(/[,，]/g,'');
+ if(!text||!/^[-+]?\d+(?:\.\d+)?$/.test(text))return null;
+ const n=Number(text);return Number.isFinite(n)?Math.floor(n):null;
+}
+async function readFixedFinalAttributes(info){
+ // 直接請求人物卡的絕對範圍，不依賴標籤位置、合併儲存格或表格欄位索引。
+ // range O5:Y14 對應 Excel/Google Sheets 的 O5 到 Y14，headers=0 保留原始列號。
+ let response=null,lastError=null;
+ for(const url of buildRangeUrls(info,'O5:Y14')){
+  try{response=await querySheetJsonp(url);if(response?.table?.rows?.length)break;}catch(error){lastError=error;}
+ }
+ if(!response?.table?.rows?.length){if(lastError)console.warn('[SheetReader] 固定儲存格讀取失敗：',lastError.message);return {};}
+ const rows=response.table.rows;
+ const get=(rowNumber,colLetter)=>{
+  // GViz 會把範圍第一列當成欄位標頭，即使 headers=0；資料列因此從工作表第 6 列開始。
+  const rowIndex=rowNumber-6;
+  const colIndex=colLetter.charCodeAt(0)-'O'.charCodeAt(0);
+  return numericSheetCell(rows[rowIndex]?.c?.[colIndex]);
+ };
+ const result={};
+ const map={力量:['S',6],敏捷:['S',7],意志:['S',8],體質:['S',9],外貌:['S',10],教育:['S',11],體型:['S',12],智力:['S',13],靈感:['Y',9],知識:['Y',10],SAN:['X',13],幸運:['Q',14]};
+ for(const [label,[col,row]] of Object.entries(map)){
+  const value=get(row,col);
+  if(value!==null)result[label]=value;
+ }
+ return result;
+}
+async function readScenarioAndRelations(info){
+ let response=null,lastError=null;
+ for(const url of buildRangeUrls(info,'A119:X136')){
+  try{response=await querySheetJsonp(url);if(response?.table?.rows?.length)break;}catch(error){lastError=error;}
+ }
+ if(!response?.table?.rows?.length){if(lastError)console.warn('[SheetReader] 劇本／關係人區域讀取失敗：',lastError.message);return {scenarioHistory:[],relatedPeople:[]};}
+ const rows=response.table.rows;
+ const val=(rowNumber,colLetter)=>{
+  // GViz 會把查詢範圍的第一列當成標頭；資料列索引要比工作表列號少 120。
+  const row=rows[rowNumber-120];const col=colLetter.charCodeAt(0)-65;
+  const cell=row?.c?.[col];if(!cell)return '';
+  const raw=cell.v!==undefined&&cell.v!==null?cell.v:cell.f;
+  return String(raw??'').trim();
+ };
+ const isBlank=v=>!String(v??'').trim()||/^(?:none|null|undefined|未命名劇本|玩家名稱|未設定|無)$/i.test(String(v).trim());
+ const scenarioHistory=[];
+ // 第 121 列是試算表作者放的範例，實際資料只讀第 122–128 列。
+ for(let r=122;r<=128;r++){
+  const entry={date:val(r,'A'),name:val(r,'C'),kp:val(r,'H'),reward:val(r,'K'),description:val(r,'N')};
+  if(isBlank(entry.name)||/^例\s*[:：]/.test(entry.name))continue;
+  if(![entry.date,entry.kp,entry.reward,entry.description].some(v=>!isBlank(v)))continue;
+  scenarioHistory.push(entry);
+ }
+ const relatedPeople=[];
+ // 第 130 列是欄位標題；實際關係人從第 131 列開始。玩家名稱刻意不保存／不顯示。
+ for(let r=131;r<=136;r++){
+  const name=val(r,'A');
+  const description=val(r,'F');
+  const feelingsTrauma=val(r,'T');
+  const encounterModule=val(r,'X');
+  const player=val(r,'C');
+  if(isBlank(name)||/^例\s*[:：]/.test(name))continue;
+  if(![description,feelingsTrauma,encounterModule,player].some(v=>!isBlank(v)))continue;
+  const all=[name,description,feelingsTrauma,encounterModule,player].join(' ');
+  const sheetUrl=(all.match(/https?:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+[^\s]*/i)||[])[0]||'';
+  relatedPeople.push({name,description,feelingsTrauma,encounterModule,...(sheetUrl?{spreadsheetUrl:sheetUrl}:{})});
+ }
+ return {scenarioHistory,relatedPeople};
 }
 
 function mapCocSheetCharacter(url,response){
@@ -156,7 +235,6 @@ function mapCocSheetCharacter(url,response){
  const backstory=f.other_back_story||'';
  const notes=[
   f.investigators_notes?`調查員備註：${f.investigators_notes}`:'',
-  f.encounters_with_strange_entities?`異常遭遇：${f.encounters_with_strange_entities}`:'',
   f.charchest_traits?`角色特徵：${f.charchest_traits}`:'',
   f.charchest_exp?`經驗包：${f.charchest_exp}`:'',
   f.tomes_spells_artifacts?`典籍／法術／神器：${f.tomes_spells_artifacts}`:'',
@@ -305,7 +383,26 @@ async function fetchCharacterLink(){
    imported=mapVisibleFallback(url,usedResponse);
    if(!imported.name||imported.name==='未命名角色')throw new Error('有讀到試算表，但找不到角色名稱標籤及其右側的值。');
   }
+  // 最終值必須以固定儲存格為準：S6:S13、Y9:Y12、Q14、X13。
+  // 不讓 AM:AO 的 JSON、CCFOLIA commands 或初始值覆蓋這些絕對位置的結果。
+  const fixedFinalValues=await readFixedFinalAttributes(info);
+  imported.attributes=orderCocAttributes({...orderCocAttributes(imported.attributes||{}),...fixedFinalValues});
+  const supplemental=await readScenarioAndRelations(info);
+  imported.scenarioHistory=supplemental.scenarioHistory;
+  imported.relatedPeople=supplemental.relatedPeople;
+  // 背景欄位如果實際存的是 Google 文件網址，轉存至原本的文件連結欄位，不把 URL 當背景文字。
+  const backgroundUrl=String(imported.backstory||'').trim();
+  const docUrls=[];
+  if(/^https?:\/\/(?:docs\.google\.com\/document\/|drive\.google\.com\/file\/)/i.test(backgroundUrl)){
+   docUrls.push({url:backgroundUrl,name:''});imported.backstory='';
+  }
+  for(const value of Object.values(usedResponse?.table?.rows||[]).flatMap(row=>(row?.c||[]).map(cell=>String(cell?.v??cell?.f??'')))){
+   const matches=String(value).match(/https?:\/\/(?:docs\.google\.com\/(?:document|spreadsheets)\/d\/[\w-]+[^\s"<>]*)/ig)||[];
+   for(const urlValue of matches){if(/^https?:\/\/docs\.google\.com\/document\//i.test(urlValue)&&!docUrls.some(item=>item.url===urlValue))docUrls.push({url:urlValue,name:''});}
+  }
+  imported.documentLinks=docUrls;
   const old=editingId?characters.find(x=>x.id===editingId):null;
+  if(!docUrls.length&&old&&Array.isArray(old.documentLinks))imported.documentLinks=old.documentLinks;
   // 不擷取試算表圖片；保留使用者目前已上傳的圖片。
   window._editingImages=Array.isArray(window._editingImages)?window._editingImages:[];
   if(old){Object.assign(old,imported,{id:old.id,portraitUrl:old.portraitUrl||'',images:window._editingImages.slice(),tags:old.tags?.length?old.tags:[],favorite:old.favorite,notes:old.notes||'',createdAt:old.createdAt});}
@@ -313,6 +410,14 @@ async function fetchCharacterLink(){
   renderImageManager();
   const fill=(id,v)=>{const el=document.getElementById('f_'+id);if(el&&v!==undefined&&v!==null&&String(v)!=='')el.value=typeof v==='object'?JSON.stringify(v):String(v)};
   ['name','occupation','system','type','work','age','gender','player','nationality','birthplace','residence','description','backstory','personality','beliefs','importantPeople','importantPlaces','injuries','possessions','items','phobias'].forEach(k=>fill(k,imported[k]));
+  const backstoryInput=document.getElementById('f_backstory');if(backstoryInput)backstoryInput.value=String(imported.backstory||'');
+  const supplementalHost=document.getElementById('importedStorySections');
+  if(supplementalHost&&typeof renderImportedStorySections==='function')supplementalHost.innerHTML=renderImportedStorySections(imported);
+  const documentHost=document.getElementById('documentLinkList');
+  if(documentHost&&typeof renderDocumentLinkRows==='function'){
+   documentHost.innerHTML=renderDocumentLinkRows(imported.documentLinks||[]);
+   documentHost.querySelectorAll('.document-url').forEach(el=>{if(el.value.trim())resolveDocumentName(el,{silent:true});});
+  }
   fill('tags',tagsOf(imported).join(', '));fill('rawCharacter',imported.rawCharacter?JSON.stringify(imported.rawCharacter,null,2):'');
   if(typeof renderCharacterDataEditors==='function')renderCharacterDataEditors(imported.attributes||{},imported.skills||{});
   if(status){const base=imported.rawCharacter?`讀取成功：${imported.name}；屬性 ${Object.keys(imported.attributes||{}).length} 項、技能 ${Object.keys(imported.skills||{}).length} 項。`:`已擷取：${imported.name}；屬性 ${Object.keys(imported.attributes||{}).length} 項、技能 ${Object.keys(imported.skills||{}).length} 項。`;status.textContent=base+' 圖片不會從試算表自動擷取，請在編輯頁上方手動上傳。';}
