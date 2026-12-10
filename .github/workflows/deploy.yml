@@ -3,7 +3,7 @@ name: Deploy React site to GitHub Pages
 
 on:
   push:
-    branches: [google-drive-integration]
+    branches: [google-drive-json]
   workflow_dispatch:
 
 permissions:
