@@ -8,7 +8,7 @@
 <style id="oc-style">
 /* VOICE: 安靜、像檔案館，讓角色圖自己說話
    IDEA: 一本角色設定集／典藏目錄，每個角色是一張建檔卡
-   PICTURE: 世界觀封面與角色立繪本身；介面退成細線與留白
+   PICTURE: 劇本封面與角色立繪本身；介面退成細線與留白
    COLOUR and TYPE: 黑白灰中性色＋使用者自訂的一個重點色；Noto Serif TC 標題、Noto Sans TC 內文
    LAYOUT: 細頂列、大標題帶、黏頂分頁、內容網格；600px 以下單欄堆疊 */
 :root{color-scheme:light dark;--bg:light-dark(#f7f7f6,#0e0e0e);--card:light-dark(#fff,#161616);--ink:light-dark(#151515,#ececeb);--mut:light-dark(#6b6b69,#9c9c9a);--line:light-dark(#e2e2df,#2b2b2b);--soft:light-dark(#efefec,#1d1d1d);--ac:#d7263d;--on-ac:#fff;--acs:color-mix(in srgb,var(--ac) 13%,transparent);--serif:"Noto Serif TC","Songti TC","PMingLiU",serif;--sans:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;--r:10px}
@@ -485,13 +485,14 @@ let S,EDIT=false,R={v:'home'},evF='all',GR=[],lastKey='';
 const ROs=[],POS={};
 const W=id=>S.worlds.find(w=>w.id===id);
 const C=id=>S.chars.find(c=>c.id===id);
-const charsOf=wid=>S.chars.filter(c=>c.worldId===wid);
+const charsOf=wid=>(W(wid)?.cast||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
+const scnsOf=c=>S.worlds.filter(w=>(w.cast||[]).includes(c.id));
 const tplOf=id=>S.templates.find(t=>t.id===id);
 const tabOf=(cid,tid)=>{const c=C(cid);return c?c.tabs.find(t=>t.id===tid):null};
 const E=h=>EDIT?h:'';
 
-const DEF_L={worlds:'世界觀',worldCount:'個世界觀',charCount:'位角色',allWorlds:'所有世界觀',wChars:'角色',wAbout:'世界設定',wTimeline:'時間線',wGraph:'關係圖',wParo:'Paro 分支',graphNote:'拖曳可以調整位置，點角色前往個人頁。',paroNote:'從本篇長出去的平行宇宙，點任一分支看詳情。',main:'本篇',refs:'設定圖',relOut:'{name} → 對方',relIn:'對方 → {name}',paroChars:'這個分支的角色',paroKids:'再延伸出去的分支',footer:''};
-const L_DESC=[['worlds','首頁的「世界觀」標題'],['worldCount','首頁統計：世界觀'],['charCount','首頁統計：角色'],['allWorlds','回到首頁的連結'],['wChars','世界觀分頁：角色'],['wAbout','世界觀分頁：世界設定'],['wTimeline','世界觀分頁：時間線'],['wGraph','世界觀分頁：關係圖'],['wParo','世界觀分頁：Paro 分支'],['graphNote','關係圖說明文字'],['paroNote','Paro 分支說明文字'],['main','Paro 樹的根'],['refs','介紹裡的設定圖標題'],['relOut','關係：角色看對方（{name} 會換成角色名）'],['relIn','關係：對方看角色'],['paroChars','分支頁：角色區標題'],['paroKids','分支頁：子分支區標題'],['footer','頁尾文字（留空顯示 © 年份 網站名稱）']];
+const DEF_L={worlds:'劇本',worldCount:'個劇本',charCount:'位角色',allWorlds:'所有劇本',wChars:'角色',wAbout:'世界設定',wTimeline:'時間線',wGraph:'關係圖',wParo:'Paro 分支',graphNote:'拖曳可以調整位置，點角色前往個人頁。',paroNote:'從本篇長出去的平行宇宙，點任一分支看詳情。',main:'本篇',refs:'設定圖',relOut:'{name} → 對方',relIn:'對方 → {name}',paroChars:'這個分支的角色',paroKids:'再延伸出去的分支',footer:''};
+const L_DESC=[['worlds','首頁的「劇本」標題'],['worldCount','首頁統計：劇本'],['charCount','首頁統計：角色'],['allWorlds','回到首頁的連結'],['wChars','劇本分頁：角色'],['wAbout','劇本分頁：世界設定'],['wTimeline','劇本分頁：時間線'],['wGraph','劇本分頁：關係圖'],['wParo','劇本分頁：Paro 分支'],['graphNote','關係圖說明文字'],['paroNote','Paro 分支說明文字'],['main','Paro 樹的根'],['refs','介紹裡的設定圖標題'],['relOut','關係：角色看對方（{name} 會換成角色名）'],['relIn','關係：對方看角色'],['paroChars','分支頁：角色區標題'],['paroKids','分支頁：子分支區標題'],['footer','頁尾文字（留空顯示 © 年份 網站名稱）']];
 const L=k=>S.labels[k]??DEF_L[k]??'';
 const TYPES={intro:{name:'介紹',label:'介紹＋設定圖',unique:1},gallery:{name:'圖庫',label:'圖庫'},articles:{name:'文章',label:'文章'},text:{name:'自由文字',label:'自由文字'},timeline:{name:'時間線',label:'時間線',unique:1},rel:{name:'關係',label:'關係',unique:1},paro:{name:'Paro',label:'Paro 版本',unique:1}};
 const DEF_TABS=['intro','gallery','articles','timeline','rel','paro'];
@@ -552,7 +553,7 @@ function render(){if(!READY)return;ROs.splice(0).forEach(o=>o.disconnect());GR=[
 
 function topbar(){let cr='';const sep='<span>/</span>';
  if(R.v==='world'||R.v==='paro'){const w=W(R.id);cr=`${sep}<a href="#w-${w.id}">${lbl('world:'+w.id+':name',w.name)}</a>`;if(R.v==='paro'){const p=w.paros.find(x=>x.id===R.pid);cr+=`${sep}<a href="#w-${w.id}-paro">${lbl('label:wParo',L('wParo'))}</a>${sep}<a href="#p-${w.id}-${p.id}">${lbl('paro:'+w.id+':'+p.id+':name',p.name)}</a>`}}
- if(R.v==='char'){const c=C(R.id),w=W(c.worldId);cr=(w?`${sep}<a href="#w-${w.id}">${lbl('world:'+w.id+':name',w.name)}</a>`:'')+`${sep}<a href="#c-${c.id}">${lbl('char:'+c.id+':name',c.name)}</a>`}
+ if(R.v==='char'){const c=C(R.id),w=null;cr=(w?`${sep}<a href="#w-${w.id}">${lbl('world:'+w.id+':name',w.name)}</a>`:'')+`${sep}<a href="#c-${c.id}">${lbl('char:'+c.id+':name',c.name)}</a>`}
  if(R.v==='settings')cr=sep+'<a href="#settings">設定</a>';
  return `<header class="top"><a class="brand" href="#"><i></i>${lbl('site:title',S.site.title)}</a><nav class="crumbs" aria-label="位置">${cr}</nav><div class="tools"><button class="btn sm ${statusInfo()[1]}" data-act="sync" title="雲端硬碟儲存狀態">${ic('cloud')}<span>${statusInfo()[0]}</span></button><button class="btn sm " data-act="toggleEdit" title="${EDIT?'切換成訪客看到的樣子':'開啟編輯'}">${ic(EDIT?'eye':'edit')}<span>${EDIT?'預覽':'編輯'}</span></button><a class="ib" href="#settings" aria-label="設定" title="設定">${ic('gear')}</a></div></header>`}
 function footer(){const f=L('footer')||`© ${new Date().getFullYear()} ${S.site.title}`;return `<footer class="foot"><span>${esc(f)}</span><span>資料存在你的 Google 雲端硬碟</span></footer>`}
@@ -560,18 +561,18 @@ function footer(){const f=L('footer')||`© ${new Date().getFullYear()} ${S.site.
 /* ---------- home ---------- */
 function vHome(){const ws=S.worlds;
  return `<section class="hero"><h1>${ed('site:title',S.site.title)}</h1>${S.site.subtitle||EDIT?`<p>${ed('site:subtitle',S.site.subtitle)}</p>`:''}<div class="stat"><div><b>${ws.length}</b>${ed('label:worldCount',L('worldCount'))}</div><div><b>${S.chars.length}</b>${ed('label:charCount',L('charCount'))}</div></div>${S.sample&&EDIT?'<p class="smp">目前是範例內容。虛線框起來的文字都可以直接點開修改；卡片右上角的把手可以拖曳排序。</p>':''}</section><hr class="hr">
- <section class="band"><div class="sec-h"><h2>${ed('label:worlds',L('worlds'))}</h2>${E(`<button class="btn pri" data-act="addWorld">${ic('plus')}新增世界觀</button>`)}</div>
- ${ws.length?`<div class="wgrid" data-sort="World">${ws.map(wcard).join('')}</div>`:empty('還沒有世界觀。',EDIT?`<button class="btn pri" data-act="addWorld">${ic('plus')}建立第一個世界觀</button>`:'')}</section>`}
+ <section class="band"><div class="sec-h"><h2>${ed('label:worlds',L('worlds'))}</h2>${E(`<button class="btn pri" data-act="addWorld">${ic('plus')}新增劇本</button>`)}</div>
+ ${ws.length?`<div class="wgrid" data-sort="World">${ws.map(wcard).join('')}</div>`:empty('還沒有劇本。',EDIT?`<button class="btn pri" data-act="addWorld">${ic('plus')}建立第一個劇本</button>`:'')}</section>`}
 function wcard(w){const cs=charsOf(w.id);return `<a class="wcard" href="#w-${w.id}" data-sid="${w.id}" draggable="false">${E(grip('cgrip'))}<div class="cov">${pic(w.cover,w.name)}</div><div class="wb"><h3>${esc(w.name)}</h3>${w.tagline?`<p>${esc(w.tagline)}</p>`:''}<div class="cnt">${cs.length?`<span class="avs">${cs.slice(0,5).map(c=>`<span>${pic(c.avatar,c.name)}</span>`).join('')}</span>`:''}${cs.length} ${esc(L('charCount'))}</div></div></a>`}
 
 /* ---------- world ---------- */
 function vWorld(w,tab){const cs=charsOf(w.id);
- const tabs=[{k:'chars',key:'label:wChars',l:L('wChars'),n:cs.length},{k:'about',key:'label:wAbout',l:L('wAbout')},{k:'timeline',key:'label:wTimeline',l:L('wTimeline'),n:w.events.length},{k:'graph',key:'label:wGraph',l:L('wGraph')},{k:'paro',key:'label:wParo',l:L('wParo'),n:w.paros.length+extNodes(w).length}];
- const body=tab==='about'?wAbout(w):tab==='timeline'?timeline(w,null):tab==='graph'?wGraph(w,cs):tab==='paro'?wParo(w):wChars(w,cs);
- return `<section class="whead">${w.cover?`<div class="bg"><img src="${esc(U(w.cover))}" alt=""></div>${credit(w.coverArtist,w.coverLink)}`:''}<div class="in"><a class="back" href="#">${ic('back')}${lbl('label:allWorlds',L('allWorlds'))}</a><h1>${ed('world:'+w.id+':name',w.name)}</h1>${w.tagline||EDIT?`<p>${ed('world:'+w.id+':tagline',w.tagline)}</p>`:''}${E(`<div class="row" style="margin-top:18px"><button class="btn sm" data-act="editWorld" data-id="${w.id}">${ic('img')}封面與總覽</button><button class="btn sm" data-act="delWorld" data-id="${w.id}">${ic('trash')}刪除</button></div>`)}</div></section>
+ const tabs=[{k:'chars',key:'label:wChars',l:L('wChars'),n:cs.length},{k:'about',key:'label:wAbout',l:L('wAbout')},{k:'timeline',key:'label:wTimeline',l:L('wTimeline'),n:w.events.length},{k:'graph',key:'label:wGraph',l:L('wGraph')},{k:'media',key:'label:wMedia',l:'收藏'}];
+ const body=tab==='about'?wAbout(w):tab==='timeline'?timeline(w,null):tab==='graph'?wGraph(w,cs):tab==='media'?wMedia(w):wChars(w,cs);
+ return `<section class="whead">${w.cover?`<div class="bg"><img src="${esc(U(w.cover))}" alt=""></div>${credit(w.coverArtist,w.coverLink)}`:''}<div class="in"><a class="back" href="#">${ic('back')}${lbl('label:allWorlds',L('allWorlds'))}</a><h1>${ed('world:'+w.id+':name',w.name)}</h1>${w.tagline||EDIT?`<p>${ed('world:'+w.id+':tagline',w.tagline)}</p>`:''}${E(`<div class="row" style="margin-top:18px"><button class="btn sm" data-act="editWorld" data-id="${w.id}">${ic('img')}封面與簡介</button><button class="btn sm" data-act="delWorld" data-id="${w.id}">${ic('trash')}刪除</button></div>`)}</div></section>
  ${tabsBar('w-'+w.id,tabs,tab)}<section class="band">${body}</section>`}
-function wChars(w,cs){return `<div class="sec-h"><h2>${ed('label:wChars',L('wChars'))}</h2>${E(`<button class="btn pri" data-act="addChar" data-w="${w.id}">${ic('plus')}新增角色</button>`)}</div>
- ${cs.length?`<div class="cgrid" data-sort="Char" data-p="${w.id}">${cs.map(c=>`<a class="ccard" href="#c-${c.id}" data-sid="${c.id}" draggable="false">${E(grip('cgrip'))}<div class="pic">${pic(c.avatar,c.name)}</div><h3>${esc(c.name)}</h3>${c.subtitle?`<p>${esc(c.subtitle)}</p>`:''}</a>`).join('')}</div>`:empty('這個世界觀還沒有角色。',EDIT?`<button class="btn pri" data-act="addChar" data-w="${w.id}">${ic('plus')}新增角色</button>`:'')}`}
+function wChars(w,cs){return `<div class="sec-h"><h2>參加角色</h2>${E(`<div class="row"><button class="btn" data-t="cast" data-k="${w.id}">選擇現有角色</button><button class="btn pri" data-act="addChar" data-w="${w.id}">${ic('plus')}新增角色</button></div>`)}</div>
+ ${cs.length?`<div class="cgrid">${cs.map(c=>`<a class="ccard" href="#c-${c.id}" data-sid="${c.id}" draggable="false"><div class="pic">${pic(c.avatar,c.name)}</div><h3>${esc(c.name)}</h3>${c.subtitle?`<p>${esc(c.subtitle)}</p>`:''}</a>`).join('')}</div>`:empty('這個劇本還沒有角色。',EDIT?`<button class="btn pri" data-act="addChar" data-w="${w.id}">${ic('plus')}新增角色</button>`:'')}`}
 function wAbout(w){const has=w.desc||w.sections.length;
  return `<div class="sec-h"><h2>${ed('label:wAbout',L('wAbout'))}</h2>${E(`<div class="row"><button class="btn" data-act="editWorld" data-id="${w.id}">${ic('edit')}編輯總覽</button><button class="btn pri" data-act="addSec" data-w="${w.id}">${ic('plus')}新增設定段落</button></div>`)}</div>
  ${w.desc?`<div class="prose lead">${fmt(w.desc)}</div>`:''}${!has?empty('尚未撰寫世界設定。'):''}
@@ -583,10 +584,10 @@ function timeline(w,cid,t){const cs=charsOf(w.id);let f=cid||evF;if(!cid&&f!=='a
  return `<div class="sec-h"><h2>${h}</h2>${E(`<button class="btn pri" data-act="addEv" data-p="${w.id}" data-c="${cid||''}">${ic('plus')}新增事件</button>`)}</div>${cid?`<p class="note">來自「${esc(w.name)}」的時間線，只顯示和這個角色有關的事件。</p>`:''}${filt}
  ${evs.length?`<ol class="tl" data-sort="Ev" data-p="${w.id}">${evs.map(e=>`<li class="ev" data-sid="${e.id}"><span class="dot"></span><div class="dt">${esc(e.date)}</div><div class="bd"><div class="eh"><h3>${esc(e.title)}</h3>${E(ctl('Ev',w.id,e.id))}</div>${e.desc?`<div class="prose">${fmt(e.desc)}</div>`:''}${chipsOf(e.chars.map(C).filter(Boolean))}</div></li>`).join('')}</ol>`:empty(cid?'這個角色還沒有相關事件。':'還沒有事件。')}`}
 const chipsOf=list=>list.length?`<div class="chips">${list.map(c=>`<a class="chip" href="#c-${c.id}"><span class="a">${pic(c.avatar,c.name)}</span>${esc(c.name)}</a>`).join('')}</div>`:'';
-function wGraph(w,cs){const ids=new Set(cs.map(c=>c.id)),edges=[];
- cs.forEach(c=>c.relations.forEach(r=>{if(ids.has(r.to)&&r.to!==c.id)edges.push({a:c.id,b:r.to,label:r.label,mutual:!!r.mutual})}));
- if(cs.length)GR.push({key:'w'+w.id,nodes:cs,edges,center:null});
- return `<div class="sec-h"><h2>${ed('label:wGraph',L('wGraph'))}</h2><p class="note">${ed('label:graphNote',L('graphNote'))}</p></div>${cs.length?`<div class="fig" data-graph="w${w.id}"><svg role="img" aria-label="角色關係圖"></svg></div>${edges.length?'':'<p class="note">目前還沒有角色之間的關係。</p>'}${E('<p class="note">關係在各角色頁的「關係」分類新增。</p>')}`:empty('先新增角色，才能畫出關係圖。')}`}
+function wGraph(w,cs){const ids=new Set(cs.map(c=>c.id)),map=new Map(),all=w.id==='all';
+ cs.forEach(c=>c.relations.forEach(r=>{if(!ids.has(r.to)||r.to===c.id||(!all&&r.scn!==w.id))return;const k=c.id+'>'+r.to,e=map.get(k);if(e){e.label+='／'+r.label;e.mutual=e.mutual||!!r.mutual}else map.set(k,{a:c.id,b:r.to,label:r.label,mutual:!!r.mutual})}));
+ if(cs.length)GR.push({key:'w'+w.id,nodes:cs,edges:[...map.values()],center:null});
+ return `<div class="sec-h"><h2>${all?'全部關係圖':'關係圖'}</h2>${E(`<button class="btn pri" data-t="link" data-k="${w.id}">${ic('plus')}牽線</button>`)}</div>${cs.length?`<div class="fig" data-graph="w${w.id}"><svg role="img" aria-label="角色關係圖"></svg></div>`:empty('先加入角色，才能畫出關係圖。')}`}
 
 /* ---------- paro ---------- */
 function paroKids(w,p){return w.paros.filter(x=>(w.paros.some(y=>y.id===x.parent)?x.parent:'')===p)}
@@ -640,22 +641,22 @@ function vParo(w,p){const anc=paroAnc(w,p),kids=paroKids(w,p.id);
  ${E(`<div class="row" style="margin-top:20px"><button class="btn sm" data-act="edParo" data-p="${w.id}" data-id="${p.id}">${ic('edit')}編輯分支</button><button class="btn sm" data-act="addParo" data-p="${w.id}" data-parent="${p.id}">${ic('branch')}長出子分支</button><button class="btn sm" data-act="delParo" data-p="${w.id}" data-id="${p.id}">${ic('trash')}刪除</button></div>`)}</section>
  ${p.cover?`<div class="band" style="padding-top:8px;padding-bottom:8px"><div class="pcover"><img src="${esc(U(p.cover))}" alt="${esc(p.name)}" data-zoom data-group="pc${p.id}" data-cap="${esc(capA(p.name,p.coverArtist))}">${credit(p.coverArtist,p.coverLink)}</div></div>`:''}
  ${p.body?`<section class="band" style="padding-bottom:0"><div class="prose lead">${fmtA(p.body)}</div></section>`:''}
- <section class="band"><div class="sec-h"><h2>${ed('label:paroChars',L('paroChars'))}</h2>${E(`<button class="btn pri" data-act="addPvP" data-p="${w.id}" data-id="${p.id}">${ic('plus')}加入角色版本</button>`)}</div>${vs.length?pvCards(vs,w,true):lk.length?'':empty('還沒有角色在這個分支。')}${lk.length?`<p class="note" style="margin-top:${vs.length?24:0}px">在其他世界觀的版本：</p>${lkCards(lk)}`:''}</section>
+ <section class="band"><div class="sec-h"><h2>${ed('label:paroChars',L('paroChars'))}</h2>${E(`<button class="btn pri" data-act="addPvP" data-p="${w.id}" data-id="${p.id}">${ic('plus')}加入角色版本</button>`)}</div>${vs.length?pvCards(vs,w,true):lk.length?'':empty('還沒有角色在這個分支。')}${lk.length?`<p class="note" style="margin-top:${vs.length?24:0}px">在其他劇本的版本：</p>${lkCards(lk)}`:''}</section>
  ${kids.length||EDIT?`<section class="band" style="padding-top:0"><div class="sec-h"><h2>${ed('label:paroKids',L('paroKids'))}</h2></div>${kids.length?`<div class="kgrid">${kids.map(x=>{const n=versOf(w,x.id).length;return `<a class="kcard" href="#p-${w.id}-${x.id}"><b>${esc(x.name)}</b>${x.desc?`<p>${esc(x.desc)}</p>`:''}<small>${n} 位角色 · ${paroKids(w,x.id).length} 個分支</small></a>`}).join('')}</div>`:empty('還沒有子分支。',`<button class="btn" data-act="addParo" data-p="${w.id}" data-parent="${p.id}">${ic('branch')}長出子分支</button>`)}</section>`:''}`}
 
 /* ---------- character ---------- */
-function vChar(c,tabId,item){const w=W(c.worldId);const nEv=w?w.events.filter(e=>e.chars.includes(c.id)).length:0;
+function vChar(c,tabId,item){const w=null;const nEv=S.worlds.flatMap(w=>w.events).filter(e=>e.chars.includes(c.id)).length;
  const t=c.tabs.find(x=>x.id===tabId)||c.tabs[0];
  const cnt=x=>x.type==='gallery'?x.items.length+sharedFor(c,x).length:x.type==='articles'?x.items.length+sharedArts(c,x).length:x.type==='timeline'?nEv:x.type==='paro'?c.paros.length+linksDeep(c.id).length:x.type==='intro'?0:0;
  const tabs=c.tabs.map(x=>({k:x.id,key:'tab:'+c.id+':'+x.id,l:x.name,n:cnt(x)}));
  const k='char:'+c.id+':';
- return `<section class="chead"><div class="pic">${pic(c.avatar,c.name,'av'+c.id,capA(c.name,c.avatarArtist))}${c.avatar?credit(c.avatarArtist,c.avatarLink):''}</div><div class="info">${w?`<a class="back" href="#w-${w.id}">${ic('back')}${esc(w.name)}</a>`:''}<h1>${ed(k+'name',c.name)}</h1>${c.subtitle||EDIT?`<p class="sub">${ed(k+'subtitle',c.subtitle)}</p>`:''}${(()=>{const o=lnkOf(c),ow=o&&W(o.worldId);return o?`<p class="pof">${ic('link')}<span><a href="#c-${o.id}">${esc(ow?ow.name+'・':'')}${esc(o.name)}</a> 的 Paro</span></p>`:''})()}${c.tags.length?`<div class="tags">${c.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>`:''}${E(`<div class="row" style="margin-top:20px"><button class="btn sm" data-act="editChar" data-id="${c.id}">${ic('edit')}<span>主圖、標籤與世界觀</span></button><button class="btn sm" data-act="tabMgr" data-id="${c.id}">${ic('tabs')}<span>管理分類</span></button><button class="btn sm" data-act="delChar" data-id="${c.id}">${ic('trash')}<span>刪除角色</span></button></div>`)}</div></section>
+ return `<section class="chead"><div class="pic">${pic(c.avatar,c.name,'av'+c.id,capA(c.name,c.avatarArtist))}${c.avatar?credit(c.avatarArtist,c.avatarLink):''}</div><div class="info"><a class="back" href="#">${ic('back')}所有角色</a><div class="tags">${scnsOf(c).map(s=>`<a class="tag acc" href="#w-${s.id}">${esc(s.name)}</a>`).join('')}</div>${w?`<a class="back" href="#w-${w.id}">${ic('back')}${esc(w.name)}</a>`:''}<h1>${ed(k+'name',c.name)}</h1>${c.subtitle||EDIT?`<p class="sub">${ed(k+'subtitle',c.subtitle)}</p>`:''}${(()=>{const o=lnkOf(c),ow=o&&W(o.worldId);return o?`<p class="pof">${ic('link')}<span><a href="#c-${o.id}">${esc(ow?ow.name+'・':'')}${esc(o.name)}</a> 的 Paro</span></p>`:''})()}${c.tags.length?`<div class="tags">${c.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>`:''}${E(`<div class="row" style="margin-top:20px"><button class="btn sm" data-act="editChar" data-id="${c.id}">${ic('edit')}<span>主圖、標籤與劇本</span></button><button class="btn sm" data-act="tabMgr" data-id="${c.id}">${ic('tabs')}<span>管理分類</span></button><button class="btn sm" data-act="delChar" data-id="${c.id}">${ic('trash')}<span>刪除角色</span></button></div>`)}</div></section>
  ${tabsBar('c-'+c.id,tabs,t?t.id:'',EDIT?c.id:'',E(`<button class="btn sm tadd" data-act="tabMgr" data-id="${c.id}" title="新增、刪除、排序分類">${ic('plus')}分類</button>`))}
  <section class="band">${t?tabBody(c,t,item):empty('這個角色還沒有任何分類。',EDIT?`<button class="btn pri" data-act="tabMgr" data-id="${c.id}">${ic('plus')}新增分類</button>`:'')}</section>`}
 const H=(c,t)=>`<h2>${ed('tab:'+c.id+':'+t.id,t.name)}</h2>`;
 function tabBody(c,t,item){const w=W(c.worldId);switch(t.type){
  case 'intro':return cIntro(c,t);case 'gallery':return cGal(c,t);case 'articles':return cArts(c,t,item);case 'text':return cText(c,t);
- case 'timeline':return w?timeline(w,c.id,t):empty('這個角色不屬於任何世界觀。');case 'rel':return cRel(c,t);case 'paro':return cParo(c,w,t)}return ''}
+ case 'timeline':return cTime(c,t);case 'rel':return cRel(c,t);case 'paro':return cParo(c,w,t)}return ''}
 function cIntro(c,t){let h='';
  if(EDIT){h=`<div class="sec-h">${H(c,t)}<div class="row">${S.templates.length?`<select data-ch="applyTpl" data-id="${c.id}" aria-label="套用模板" style="width:auto"><option value="">套用模板…</option>${S.templates.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>`:''}<button class="btn pri" data-act="addFld" data-id="${c.id}">${ic('plus')}新增欄位</button></div></div>
  <p class="note">拖曳左側把手排序；右側段落圖示切換「長文」。套用模板只會補上缺少的欄位；空白欄位訪客看不到。</p>
@@ -717,7 +718,7 @@ function cParo(c,w,t){const ps=w?w.paros:[];const vs=c.paros.filter(v=>ps.some(p
  return `<div class="sec-h">${H(c,t)}${E(ps.length?`<button class="btn pri" data-act="addPv" data-id="${c.id}">${ic('plus')}新增 Paro 版本</button>`:'')}</div>
  ${EDIT&&!ps.length&&w?`<p class="note">先到「${esc(w.name)}」的 Paro 分支建立分支，才能幫角色新增版本。 <a href="#w-${w.id}-paro">前往 Paro 分支</a></p>`:''}
  ${vs.length?pvCards(vs,w,false):lk.length||o?'':(ps.length||!EDIT?empty('這個角色還沒有 Paro 版本。'):'')}
- ${lk.length?`<h3 class="lkh">在其他世界觀的版本</h3>${lkCards(lk)}`:''}
+ ${lk.length?`<h3 class="lkh">在其他劇本的版本</h3>${lkCards(lk)}`:''}
  ${o?`<h3 class="lkh">本體</h3>${lkCards([o])}`:''}`}
 
 /* ---------- settings ---------- */
@@ -733,7 +734,7 @@ function vSettings(){const s=S.site,presets=['#d7263d','#e2622b','#c99a06','#1f9
  <div class="tpls">${S.templates.map(t=>`<div class="tplc"><div class="trow"><input class="tn" value="${esc(t.name)}" data-in="tpln" data-t="${t.id}" aria-label="模板名稱"><span></span><button class="ib sm" data-act="delTpl" data-id="${t.id}" aria-label="刪除模板">${ic('trash')}</button></div><div data-sort="Tf" data-p="${t.id}" style="display:grid;gap:8px">${t.fields.map(f=>`<div class="trow" data-sid="${f.id}" style="grid-template-columns:auto minmax(0,1fr) auto auto">${grip()}<input value="${esc(f.label)}" data-in="tfl" data-t="${t.id}" data-f="${f.id}" aria-label="欄位名稱"><label class="ck"><input type="checkbox" ${f.long?'checked':''} data-in="tflong" data-t="${t.id}" data-f="${f.id}">長文</label><button class="ib sm" data-act="delTf" data-p="${t.id}" data-id="${f.id}" aria-label="刪除">${ic('trash')}</button></div>`).join('')}</div><div><button class="btn sm" data-act="addTf" data-t="${t.id}">${ic('plus')}新增欄位</button></div></div>`).join('')||empty('還沒有模板。')}</div></section>
  <section><div class="sec-h" style="margin:0"><h2>Google 雲端硬碟</h2></div>${drivePanel()}</section>
  <section><h2>備份與檔案</h2><p class="note" style="margin:0">文字資料目前約 ${size}。備份檔只包含文字和圖片的雲端編號，圖片本身留在雲端硬碟。</p>
-<div class="row"><button class="btn" data-act="exportJSON">匯出備份（.json）</button><button class="btn" data-act="importJSON">匯入備份</button><button class="btn" data-act="resetAll">清空所有角色與世界觀</button></div></section>
+<div class="row"><button class="btn" data-act="exportJSON">匯出備份（.json）</button><button class="btn" data-act="importJSON">匯入備份</button><button class="btn" data-act="resetAll">清空所有角色與劇本</button></div></section>
  </div></section>`}
 
 /* ---------- graph ---------- */
@@ -794,24 +795,22 @@ function confirmBox(title,text,fn,ok='刪除'){modal({title,body:`<p>${esc(text)
 function toast(m){let t=$('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');document.body.appendChild(t)}t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2600)}
 const need=(v,msg)=>{if(!String(v||'').trim()){toast(msg);return false}return true};
 
-function worldForm(w){const n=!w;modal({title:n?'新增世界觀':'封面與總覽',
- body:fld('名稱',inp('name',w?.name||'','例如：霧港'))+fld('一句話介紹',inp('tagline',w?.tagline||''))+fldD('封面圖',imgFA('cover',w?.cover,2000,w),'建議使用橫式圖片')+fld('世界總覽',ta('desc',w?.desc||'',6),'空一行會分成新段落；細節可以在「世界設定」分頁分段新增'),
+function worldForm(w){const n=!w;modal({title:n?'新增劇本':'封面與簡介',
+ body:fld('名稱',inp('name',w?.name||'','例如：霧港'))+fld('一句話介紹',inp('tagline',w?.tagline||''))+fldD('封面圖',imgFA('cover',w?.cover,2000,w),'建議使用橫式圖片')+fld('劇本總覽',ta('desc',w?.desc||'',6),'空一行會分成新段落；細節可以在「世界設定」分頁分段新增'),
  onOk:f=>{const v=vals(f);if(!need(v.name,'請填寫名稱'))return false;if(n){w={id:uid(),sections:[],paros:[],events:[]};S.worlds.push(w)}Object.assign(w,{name:v.name.trim(),tagline:v.tagline.trim(),cover:v.cover,desc:v.desc},artOf(v,'cover'));save();n?go('w-'+w.id):render()}})}
 function pofFld(c,lbl){const others=S.chars.filter(x=>!c||x.id!==c.id),cur=c?.paroOf||'',cws=cur&&C(cur)?chainW(cur):[];
  if(!others.length)return '';
  const osel=`<select name="paroOf"><option value="">選擇角色…</option>${S.worlds.map(w=>{const cs=others.filter(x=>x.worldId===w.id);return cs.length?`<optgroup label="${esc(w.name)}">${cs.map(x=>`<option value="${x.id}" data-w="${chainW(x.id).join(' ')}" ${cur===x.id?'selected':''}>${esc(x.name)}${lnkOf(x)?'（'+esc(chainW(x.id).slice(1).map(i=>W(i)?W(i).name:'').join(' › '))+' 的 Paro）':''}</option>`).join('')}</optgroup>`:''}).join('')}</select>`;
- const usel=`<select name="paroUnder"><option value="">新分支（用這個角色的世界觀名稱）</option>${S.worlds.map(w=>w.paros.map(p=>`<option value="${p.id}" data-w="${w.id}" ${cws.includes(w.id)?'':'hidden'} ${c?.paroUnder===p.id?'selected':''}>併入「${esc(w.name)}」的分支：${esc(paroPath(w,p.id))}</option>`).join('')).join('')}</select>`;
- return `<div class="fl pofbox"><label class="pchk"><input type="checkbox" name="isParo" ${cur?'checked':''}><span>${lbl||'這是另一個世界觀某個角色的 Paro'}</span></label><div class="pofw" ${cur?'':'hidden'}>${fld('本體是誰',osel,'會出現在那個角色的 Paro 分頁，也會出現在那個世界觀的 Paro 分支樹')}${fld('在那邊的分支樹顯示成',usel,'可以併進本體那條線上任何一個世界觀的分支，包括最上層的主樹')}</div></div>`}
+ const usel=`<select name="paroUnder"><option value="">新分支（用這個角色的劇本名稱）</option>${S.worlds.map(w=>w.paros.map(p=>`<option value="${p.id}" data-w="${w.id}" ${cws.includes(w.id)?'':'hidden'} ${c?.paroUnder===p.id?'selected':''}>併入「${esc(w.name)}」的分支：${esc(paroPath(w,p.id))}</option>`).join('')).join('')}</select>`;
+ return `<div class="fl pofbox"><label class="pchk"><input type="checkbox" name="isParo" ${cur?'checked':''}><span>${lbl||'這是另一個劇本某個角色的 Paro'}</span></label><div class="pofw" ${cur?'':'hidden'}>${fld('本體是誰',osel,'會出現在那個角色的 Paro 分頁，也會出現在那個劇本的 Paro 分支樹')}${fld('在那邊的分支樹顯示成',usel,'可以併進本體那條線上任何一個劇本的分支，包括最上層的主樹')}</div></div>`}
 document.addEventListener('change',e=>{const t=e.target;if(t.name==='isParo'){const w=t.closest('.pofbox').querySelector('.pofw');w.hidden=!t.checked}
  else if(t.name==='paroOf'&&t.closest('.pofbox')){const o=t.selectedOptions[0],ws=o&&o.dataset.w?o.dataset.w.split(' '):[],u=t.closest('.pofbox').querySelector('select[name=paroUnder]');[...u.options].forEach(x=>{if(x.dataset.w)x.hidden=!ws.includes(x.dataset.w)});if(u.selectedOptions[0]&&u.selectedOptions[0].hidden)u.value=''}});
-function charForm(c,wid){const n=!c;
- const wsel=`<select name="worldId">${S.worlds.map(w=>`<option value="${w.id}" ${(c?c.worldId:wid)===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select>`;
- const tsel=n?fld('介紹模板',`<select name="tpl"><option value="">不使用模板</option>${S.templates.map((t,i)=>`<option value="${t.id}" ${i===0?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`,'建立後可以自由增刪欄位'):'';
- modal({title:n?'新增角色':'角色基本資料',
- body:fld('名字',inp('name',c?.name||''))+fld('稱號／一句話',inp('subtitle',c?.subtitle||'','例如：霧中的偵探'))+fldD('角色主圖',imgFA('avatar',c?.avatar,1400,c),'會裁成 3:4 直式顯示')+fld('所屬世界觀',wsel)+pofFld(c)+fld('標籤',inp('tags',(c?.tags||[]).join('、'),'用頓號或逗號分隔'))+tsel,
+function charForm(c,wid){const n=!c,mine=n?(wid?[wid]:[]):scnsOf(c).map(w=>w.id);
+ modal({title:n?'新增角色':'角色基本資料',body:fld('名字',inp('name',c?.name||''))+fld('稱號／一句話',inp('subtitle',c?.subtitle||''))+fldD('角色主圖',imgFA('avatar',c?.avatar,1400,c),'會裁成 3:4 直式顯示')+fld('標籤',inp('tags',(c?.tags||[]).join('、'),'用頓號或逗號分隔'))+(S.worlds.length?fldD('參加的劇本（可不選）',`<div class="checks">${S.worlds.map(w=>`<label><input type="checkbox" data-scn="${w.id}" ${mine.includes(w.id)?'checked':''}>${esc(w.name)}</label>`).join('')}</div>`):''),
  onOk:f=>{const v=vals(f);if(!need(v.name,'請填寫名字'))return false;
-  if(n){const t=tplOf(v.tpl);const layout=S.defaultTabs&&S.defaultTabs.length?S.defaultTabs:DEF_TABS.map(type=>({type,name:TYPES[type].name}));c={id:uid(),refs:[],relations:[],paros:[],tabs:layout.map(x=>newTab(x.type,x.name)),fields:t?t.fields.map(x=>({id:uid(),label:x.label,value:'',long:!!x.long})):[]};S.chars.push(c)}
-  Object.assign(c,artOf(v,'avatar'),{name:v.name.trim(),subtitle:v.subtitle.trim(),avatar:v.avatar,worldId:v.worldId,paroOf:v.isParo&&v.paroOf&&(!c||v.paroOf!==c.id)?v.paroOf:'',paroUnder:v.isParo&&v.paroOf?(v.paroUnder||''):'',tags:v.tags.split(/[,，、]/).map(s=>s.trim()).filter(Boolean)});save();n?go('c-'+c.id):render()}})}
+  if(n){const layout=S.defaultTabs&&S.defaultTabs.length?S.defaultTabs:DEF_TABS.map(type=>({type,name:TYPES[type].name})).concat({type:'articles',name:'IF 線'});const t=S.templates[0];c={id:uid(),refs:[],relations:[],paros:[],tabs:layout.map(x=>newTab(x.type,x.name)),fields:t?t.fields.map(x=>({id:uid(),label:x.label,value:'',long:!!x.long})):[]};S.chars.push(c)}
+  Object.assign(c,artOf(v,'avatar'),{name:v.name.trim(),subtitle:v.subtitle.trim(),avatar:v.avatar,tags:v.tags.split(/[,，、]/).map(s=>s.trim()).filter(Boolean)});
+  f.querySelectorAll('[data-scn]').forEach(b=>setCast(W(b.dataset.scn),c.id,b.checked));save();n?go('c-'+c.id):render()}})}
 function secForm(wid,sid){const w=W(wid),s=sid?w.sections.find(x=>x.id===sid):null;
  modal({title:s?'編輯設定段落':'新增設定段落',body:fld('標題',inp('title',s?.title||'','例如：地理、勢力、魔法體系'))+fld('內容',ta('body',s?.body||'',10),'空一行會分成新段落'),
  onOk:f=>{const v=vals(f);if(!need(v.title,'請填寫標題'))return false;if(s)Object.assign(s,v);else w.sections.push({id:uid(),...v});save();render()}})}
@@ -827,7 +826,7 @@ function paroForm(wid,pid,parent){const w=W(wid),p=pid?w.paros.find(x=>x.id===pi
  onOk:f=>{const v=vals(f);if(!need(v.name,'請填寫分支名稱'))return false;const d={name:v.name.trim(),parent:v.parent,desc:v.desc.trim(),cover:v.cover,body:v.body,...artOf(v,'cover')};if(p)Object.assign(p,d);else w.paros.push({id:uid(),...d});save();render()}})}
 function pvForm({cid,vid,wid,pid}){let c=cid?C(cid):null;const w=W(c?c.worldId:wid);if(!w)return;
  const v=vid&&c?c.paros.find(x=>x.id===vid):null;
- if(!c){const cs=charsOf(w.id).filter(o=>!o.paros.some(x=>x.paroId===pid));if(!cs.length){toast(charsOf(w.id).length?'這個世界觀的角色都已經在這個分支了':'這個世界觀還沒有角色');return}}
+ if(!c){const cs=charsOf(w.id).filter(o=>!o.paros.some(x=>x.paroId===pid));if(!cs.length){toast(charsOf(w.id).length?'這個劇本的角色都已經在這個分支了':'這個劇本還沒有角色');return}}
  const csel=c?'':fld('角色',`<select name="cid">${charsOf(w.id).filter(o=>!o.paros.some(x=>x.paroId===pid)).map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select>`);
  const cur=v?v.paroId:pid;
  modal({title:v?'編輯 Paro 版本':'新增 Paro 版本',body:csel+fld('分支',`<select name="paroId">${w.paros.map(p=>`<option value="${p.id}" ${cur===p.id?'selected':''}>${esc(paroPath(w,p.id))}</option>`).join('')}</select>`)+fld('這個版本的名字或身分',inp('title',v?.title||'',c?c.name:'留空就用角色名字'))+fldD('圖片',imgFA('img',v?.img,1800,v))+pofFld(c?{id:c.id,paroOf:v?.paroOf||'',paroUnder:v?.paroUnder||''}:null,'這個版本也是另一個角色的 Paro（併進那邊的分支樹）')+fld('簡介',ta('summary',v?.summary||'',4))+fld('不同的設定',ta('fields',(v?.fields||[]).map(f=>f.label+'：'+f.value).join('\n'),4,'每行一項，例如\n職業：高中生\n年齡：17'),'格式：欄位：內容'),
@@ -838,11 +837,11 @@ function galForm(cid,tid,gid){const t=tabOf(cid,tid),g=gid?t.items.find(x=>x.id=
 function artForm(cid,tid,aid){const t=tabOf(cid,tid),a=aid?t.items.find(x=>x.id===aid):null;
  modal({title:a?'編輯文章':'寫新文章',body:fld('標題',inp('title',a?.title||''))+fld('日期',inp('date',a?a.date:today()))+fldD('封面圖（可不放）',imgFA('cover',a?.cover,2000,a))+fldD('文章裡還有誰',charPick(a?.with,cid),'勾選的角色，文章也會出現在他們的文章分頁')+rField(a?.rate)+fld('內文',ta('body',a?.body||'',16),MDHINT),
  onOk:f=>{const v=vals(f);if(!need(v.title,'請填寫標題'))return false;const d={title:v.title.trim(),date:v.date.trim(),cover:v.cover,body:v.body,with:pickedIds(f),rate:RATES[v.rate]?v.rate:'',...artOf(v,'cover')};if(a){Object.assign(a,d);save();render()}else{const x={id:uid(),...d};t.items.unshift(x);save();go(`c-${cid}-${tid}-${x.id}`)}}})}
-function relForm(cid,rid){const c=C(cid),r=rid?c.relations.find(x=>x.id===rid):null;const others=S.chars.filter(o=>o.id!==cid);
+function relForm(cid,rid,wid){const c=C(cid),r=rid?c.relations.find(x=>x.id===rid):null;const others=S.chars.filter(o=>o.id!==cid);
  if(!others.length){toast('還沒有其他角色可以建立關係');return}
- const groups=[...S.worlds.map(w=>[w.name,others.filter(o=>o.worldId===w.id)]),['其他',others.filter(o=>!W(o.worldId))]].filter(g=>g[1].length);
- modal({title:r?'編輯關係':'新增關係',body:fld('對象',`<select name="to">${groups.map(([n,l])=>`<optgroup label="${esc(n)}">${l.map(o=>`<option value="${o.id}" ${r&&r.to===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</optgroup>`).join('')}</select>`)+fld('關係',inp('label',r?.label||'','例如：青梅竹馬、宿敵、師徒'))+`<label class="ck"><input type="checkbox" name="mutual" ${r?.mutual?'checked':''}>雙向關係（對方也是這樣看待${esc(c.name)}）</label>`+fld('補充',ta('note',r?.note||'',3)),
- onOk:f=>{const v=vals(f);if(!need(v.label,'請填寫關係'))return false;const d={to:v.to,label:v.label.trim(),mutual:!!v.mutual,note:v.note};if(r)Object.assign(r,d);else c.relations.push({id:uid(),...d});save();render()}})}
+ const groups=[['角色',others]].filter(g=>g[1].length);
+ modal({title:r?'編輯關係':'新增關係',body:fld('劇本',scnSel(rid?r?.scn:wid),'不指定的話，只出現在全部關係圖')+fld('對象',`<select name="to">${groups.map(([n,l])=>`<optgroup label="${esc(n)}">${l.map(o=>`<option value="${o.id}" ${r&&r.to===o.id?'selected':''}>${esc(o.name)}</option>`).join('')}</optgroup>`).join('')}</select>`)+fld('關係',inp('label',r?.label||'','例如：青梅竹馬、宿敵、師徒'))+`<label class="ck"><input type="checkbox" name="mutual" ${r?.mutual?'checked':''}>雙向關係（對方也是這樣看待${esc(c.name)}）</label>`+fld('補充',ta('note',r?.note||'',3)),
+ onOk:f=>{const v=vals(f);if(!need(v.label,'請填寫關係'))return false;if(v.scn){setCast(W(v.scn),cid,true);setCast(W(v.scn),v.to,true)}const d={scn:v.scn,to:v.to,label:v.label.trim(),mutual:!!v.mutual,note:v.note};if(r)Object.assign(r,d);else c.relations.push({id:uid(),...d});save();render()}})}
 
 
 /* ---------- format toolbar ---------- */
@@ -1021,8 +1020,8 @@ function removeChars(ids){S.chars=S.chars.filter(c=>!ids.has(c.id));S.chars.forE
 const A={
  toggleEdit(){EDIT=!EDIT;try{localStorage.setItem('oc-edit',EDIT?'1':'0')}catch(e){}render()},
  addWorld(){worldForm()},editWorld(d){worldForm(W(d.id))},
- delWorld(d){const w=W(d.id),cs=charsOf(w.id);confirmBox(`刪除「${w.name}」？`,`會一併刪除其中 ${cs.length} 位角色、時間線與 Paro 分支，無法復原。建議先到設定匯出備份。`,()=>{removeChars(new Set(cs.map(c=>c.id)));S.worlds=S.worlds.filter(x=>x!==w);save();go('')})},
- addChar(d){if(!S.worlds.length){toast('請先建立世界觀');return}charForm(null,d.w)},editChar(d){charForm(C(d.id))},
+ delWorld(d){const w=W(d.id);confirmBox(`刪除「${w.name}」？`,'劇本的設定、時間線和這團的關係線會刪除，角色會保留。',()=>{S.chars.forEach(c=>{c.relations=c.relations.filter(r=>r.scn!==w.id);c.tabs.forEach(t=>t.items.forEach(x=>{if(x.scn===w.id)x.scn=''}))});S.worlds=S.worlds.filter(x=>x!==w);save();go('scenarios')})},
+ addChar(d){charForm(null,d.w)},editChar(d){charForm(C(d.id))},
  delChar(d){const c=C(d.id);confirmBox(`刪除「${c.name}」？`,'角色的介紹、圖片、文章和關係都會刪除，無法復原。',()=>{const wid=c.worldId;removeChars(new Set([c.id]));save();go(W(wid)?'w-'+wid:'')})},
  addSec(d){secForm(d.w)},edSec(d){secForm(d.p,d.id)},
  addEv(d){evForm(d.p,null,d.c)},edEv(d){evForm(d.p,d.id)},
@@ -1044,8 +1043,8 @@ const A={
  delTpl(d){confirmBox('刪除這個模板？','已經用這個模板建立的角色不受影響。',()=>{S.templates=S.templates.filter(t=>t.id!==d.id);save();render()})},
  addTf(d){tplOf(d.t).fields.push({id:uid(),label:'新欄位',long:false});save();render()},
  exportJSON(){exportBox('oc-backup-'+today()+'.json',JSON.stringify(S),'application/json','備份')},
- importJSON(){pickFiles(false,async([f])=>{let d;try{d=JSON.parse(await f.text());if(!Array.isArray(d.chars)&&!Array.isArray(d.worlds))throw 0}catch(e){toast('檔案格式不正確');return}confirmBox('用備份取代目前的資料？','目前所有世界觀、角色與設定都會被備份檔的內容取代；備份裡沒有用到的圖片會移到雲端硬碟垃圾桶。',()=>{importData(d)},'匯入')},'.json,application/json')},
- resetAll(){confirmBox('清空所有角色與世界觀？','模板、介面文字和外觀設定會保留，其他內容都會刪除；圖片會移到雲端硬碟垃圾桶。建議先匯出備份。',()=>{S.worlds=[];S.chars=[];S.sample=false;save();go('')},'清空')},
+ importJSON(){pickFiles(false,async([f])=>{let d;try{d=JSON.parse(await f.text());if(!Array.isArray(d.chars)&&!Array.isArray(d.worlds))throw 0}catch(e){toast('檔案格式不正確');return}confirmBox('用備份取代目前的資料？','目前所有劇本、角色與設定都會被備份檔的內容取代；備份裡沒有用到的圖片會移到雲端硬碟垃圾桶。',()=>{importData(d)},'匯入')},'.json,application/json')},
+ resetAll(){confirmBox('清空所有角色與劇本？','模板、介面文字和外觀設定會保留，其他內容都會刪除；圖片會移到雲端硬碟垃圾桶。建議先匯出備份。',()=>{S.worlds=[];S.chars=[];S.sample=false;save();go('')},'清空')},
  async login(){try{if(!readToken())await askToken();connect()}catch(e){gate(e.message)}},
  otherAccount(){store.set(AKEY,'');dropToken();gate()},
  async sync(){if(CONFLICT)return conflictBox();if(NEEDAUTH||!TOKEN){try{await askToken();NEEDAUTH=false}catch(e){toast(e.message);return}status();if(!DIRTY)render()}FAILED='';if(DIRTY)push();else toast('已經是最新的')},
@@ -1212,7 +1211,7 @@ async function connect(){gate('',true);
   else if(file){const text=await dataText(file.id);S=norm(parseData(text));SYNC.md5=file.md5Checksum;SYNC.refs=refsOf(text)}
   else{S=blankData();DIRTY=true;offer=await oldLocal()}
   READY=true;R=parse(location.hash);applyLook();render();
-  if(offer)confirmBox('把瀏覽器裡的舊資料搬到雲端？',`這個瀏覽器裡有之前版本的資料（${offer.worlds?.length||0} 個世界觀、${offer.chars?.length||0} 位角色）。`,()=>{importData(offer)},'搬過去');
+  if(offer)confirmBox('把瀏覽器裡的舊資料搬到雲端？',`這個瀏覽器裡有之前版本的資料（${offer.worlds?.length||0} 個劇本、${offer.chars?.length||0} 位角色）。`,()=>{importData(offer)},'搬過去');
   if(DIRTY){await persist();push()}else persist();
  }catch(e){if(e.auth)dropToken();gate(e.message)}}
 /* 舊版 GitHub 網站的圖片是相對路徑 img/…，要從原網站抓回來 */
@@ -1239,16 +1238,15 @@ async function boot(){await DB.open();S=blankData();try{EDIT=localStorage.getIte
  if(readToken())connect();else gate()}
 /* ---------- TRPG ---------- */
 Object.assign(TYPES,{sheet:{name:'角色卡',label:'角色卡＋能力值',unique:1},video:{name:'跑團影片',label:'跑團影片'},bgm:{name:'BGM',label:'BGM＋歌詞'}});
-DEF_TABS.splice(1,0,'sheet');DEF_TABS.splice(4,0,'video','bgm');
-Object.assign(DEF_L,{worlds:'世界／團',worldCount:'個世界／團',allWorlds:'所有世界／團',wParo:'IF 線',main:'本篇'});
+DEF_TABS.splice(1,0,'sheet');DEF_TABS.splice(4,0,'video','bgm');DEF_TABS.splice(DEF_TABS.indexOf('paro'),1);delete TYPES.paro;
+Object.assign(DEF_L,{worlds:'劇本',worldCount:'個劇本',allWorlds:'回首頁',wAbout:'劇本設定'});
 const STATS=['STR','CON','SIZ','DEX','APP','INT','POW','EDU','HP','MP','SAN','LUCK'];
 const KIND={gallery:'圖片',articles:'故事',video:'影片',bgm:'BGM'};
-const norm0=norm;norm=d=>{const o=norm0(d);o.scenarios=arr(o.scenarios);return o};
 const yt=u=>(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/.exec(u||'')||[])[1];
 const frame=(id,h,auto)=>`<iframe src="https://www.youtube.com/embed/${id}${auto?'?autoplay=1':''}" style="width:100%;height:${h};border:0;display:block" allow="autoplay;encrypted-media;picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen title="YouTube"></iframe>`;
 const all=type=>S.chars.flatMap(c=>c.tabs.filter(t=>t.type===type).flatMap(t=>t.items.map(x=>({c,t,x}))));
-const scnName=id=>S.scenarios.find(s=>s.id===id)?.name||'';
-const scnSel=v=>`<select name="scn"><option value="">未指定</option>${S.scenarios.map(s=>`<option value="${s.id}" ${s.id===v?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`;
+const scnName=id=>S.worlds.find(s=>s.id===id)?.name||'';
+const scnSel=v=>`<select name="scn"><option value="">未指定</option>${S.worlds.map(s=>`<option value="${s.id}" ${s.id===v?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`;
 const acts=(o,more='')=>E(`<span><button class="ib sm" data-t="edit" data-k="${o.c.id}/${o.t.id}/${o.x.id}" aria-label="編輯">${ic('edit')}</button><button class="ib sm" data-t="del" data-k="${o.c.id}/${o.t.id}/${o.x.id}" aria-label="刪除">${ic('trash')}</button></span>`);
 function card(type,o,who){const x=o.x,sub=[who?o.c.name:'',scnName(x.scn)].filter(Boolean).map(s=>`<span class="tag">${esc(s)}</span>`).join('');
  let media='',title=x.title||x.note||'';
@@ -1263,11 +1261,15 @@ const body0=tabBody;tabBody=(c,t,i)=>t.type==='sheet'?cSheet(c,t):t.type==='vide
 let fc='',fs='',fk='gallery';
 function vLib(){const list=all(fk).filter(o=>(!fc||o.c.id===fc)&&(!fs||o.x.scn===fs));
  const sel=(k,v,l,opts)=>`<select data-f="${k}" style="width:auto" aria-label="${l}"><option value="">${l}</option>${opts.map(o=>`<option value="${o.id}" ${o.id===v?'selected':''}>${esc(o.name)}</option>`).join('')}</select>`;
- return `<section class="band"><div class="sec-h"><h2>資料庫</h2><div class="row">${sel('c',fc,'全部角色',S.chars)}${sel('s',fs,'全部劇本',S.scenarios)}</div></div><div class="fchips">${Object.entries(KIND).map(([k,n])=>`<button data-t="kind" data-k="${k}" class="${k===fk?'on':''}">${n}</button>`).join('')}</div>${grid(list.map(o=>card(fk,o,1)).join(''),'沒有符合的資料。到角色頁新增後會出現在這裡。')}</section>`}
-function vScn(){return `<section class="band"><div class="sec-h"><h2>劇本／活動</h2>${E(`<button class="btn pri" data-t="scn">${ic('plus')}新增劇本</button>`)}</div>${S.scenarios.length?S.scenarios.map(s=>{const items=Object.keys(KIND).flatMap(k=>all(k).filter(o=>o.x.scn===s.id).map(o=>card(k,o,1))).join('');return `<details class="fold"><summary>${esc(s.name)}　${esc(s.date||'')}</summary><div class="fb"><div class="prose">${md(s.note||'')}</div>${E(`<p class="row"><button class="btn sm" data-t="scn" data-k="${s.id}">編輯</button><button class="btn sm" data-t="scnDel" data-k="${s.id}">刪除</button></p>`)}${grid(items,'在圖片、故事、影片或 BGM 選這個劇本，就會收在這裡。')}</div></details>`}).join(''):empty('還沒有劇本。進入編輯模式後可以新增。')}</section>`}
+ return `<section class="band"><div class="sec-h"><h2>資料庫</h2><div class="row">${sel('c',fc,'全部角色',S.chars)}${sel('s',fs,'全部劇本',S.worlds)}</div></div><div class="fchips">${Object.entries(KIND).map(([k,n])=>`<button data-t="kind" data-k="${k}" class="${k===fk?'on':''}">${n}</button>`).join('')}</div>${grid(list.map(o=>card(fk,o,1)).join(''),'沒有符合的資料。到角色頁新增後會出現在這裡。')}</section>`}
+function vScn(){return `<section class="band"><div class="sec-h"><h2>劇本</h2>${E(`<button class="btn pri" data-act="addWorld">${ic('plus')}新增劇本</button>`)}</div>${S.worlds.length?`<div class="wgrid">${S.worlds.map(wcard).join('')}</div>`:empty('還沒有劇本。')}</section><section class="band">${wGraph({id:'all'},S.chars)}</section>`}
+function wMedia(w){const h=Object.keys(KIND).flatMap(k=>all(k).filter(o=>o.x.scn===w.id).map(o=>card(k,o,1))).join('');return grid(h,'在圖片、故事、影片或 BGM 選這個劇本，就會收在這裡。')}
+function setCast(w,id,on){w.cast=(w.cast||[]).filter(x=>x!==id);if(on)w.cast.push(id)}
+function cTime(c,t){const h=S.worlds.flatMap(w=>w.events.filter(e=>e.chars.includes(c.id)).map(e=>`<li class="ev"><div class="dt">${esc(e.date)}</div><span class="dot"></span><div><a class="path" href="#w-${w.id}-timeline">${esc(w.name)}</a><h3>${esc(e.title)}</h3><div class="prose">${md(e.desc||'')}</div></div></li>`)).join('');return `<div class="sec-h">${H(c,t)}</div>${h?`<ol class="tl">${h}</ol>`:empty('到劇本的時間線新增事件並勾選這位角色。')}`}
+cRel=(c,t)=>{const list=S.chars.flatMap(a=>a.relations.filter(r=>(a===c||r.to===c.id)&&C(r.to)).map(r=>({a,r,o:a===c?C(r.to):a})));return `<div class="sec-h">${H(c,t)}${E(`<button class="btn pri" data-t="rel" data-k="${c.id}">${ic('plus')}新增關係</button>`)}</div>${list.length?list.map(({a,r,o})=>`<div class="rel"><a class="ra" href="#c-${o.id}">${pic(o.avatar,o.name)}</a><div><a class="nm" href="#c-${o.id}">${esc(o.name)}</a>　<b>${esc(r.label)}</b> <span class="w">${esc(scnName(r.scn)||'未指定劇本')}${r.mutual?'・雙向':a===c?'・我方看法':'・對方看法'}</span><p>${esc(r.note||'')}</p></div>${E(`<span><button class="ib sm" data-t="rel" data-k="${a.id}/${r.id}" aria-label="編輯">${ic('edit')}</button><button class="ib sm" data-t="relDel" data-k="${a.id}/${r.id}" aria-label="刪除">${ic('trash')}</button></span>`)||'<span></span>'}</div>`).join(''):empty('還沒有關係。')}`};
 const parse0=parse;parse=h=>{const k=(h||'').replace(/^#/,'');return k==='library'||k==='scenarios'?{v:k}:parse0(h)};
 const home0=vHome;vHome=()=>{if(R.v==='library')return vLib();if(R.v==='scenarios')return vScn();
- const cs=`<section class="band"><div class="sec-h"><h2>角色</h2>${E(S.worlds.length?`<button class="btn pri" data-t="char">${ic('plus')}新增角色</button>`:'<span class="note">先在下方建立一個世界／團</span>')}</div>${S.chars.length?`<div class="cgrid">${S.chars.map(c=>`<a class="ccard" href="#c-${c.id}"><div class="pic">${c.avatar?`<img ${IM(c.avatar)} alt="">`:`<div class="ph"><span>${esc(first(c.name))}</span></div>`}</div><h3>${esc(c.name)}</h3><p>${esc(c.subtitle)}</p></a>`).join('')}</div>`:empty('還沒有角色。')}</section>`;
+ const cs=`<section class="band"><div class="sec-h"><h2>角色</h2>${E(`<button class="btn pri" data-act="addChar">${ic('plus')}新增角色</button>`)}</div>${S.chars.length?`<div class="cgrid">${S.chars.map(c=>`<a class="ccard" href="#c-${c.id}"><div class="pic">${c.avatar?`<img ${IM(c.avatar)} alt="">`:`<div class="ph"><span>${esc(first(c.name))}</span></div>`}</div><h3>${esc(c.name)}</h3><p>${esc(c.subtitle)}</p></a>`).join('')}</div>`:empty('還沒有角色。')}</section>`;
  return home0().replace('<section class="band">',cs+'<section class="band">')};
 const top0=topbar;topbar=()=>top0().replace('<div class="tools">','<div class="tools"><a class="btn sm" href="#library">資料庫</a><a class="btn sm" href="#scenarios">劇本</a>');
 for(const [name,type] of [['gal',1],['art',0]]){const f0=type?galForm:artForm;const f=(cid,tid,id)=>{f0(cid,tid,id);const el=[...document.querySelectorAll('.ov')].pop(),t=tabOf(cid,tid),old=t.items.find(x=>x.id===id),n=t.items.length;el.querySelector('.mb').insertAdjacentHTML('afterbegin',fld('劇本／活動',scnSel(old?.scn)));const form=el.querySelector('form');let v;form.addEventListener('submit',()=>{v=form.elements.scn.value;setTimeout(()=>{const x=old||(t.items.length>n&&t.items[0]);if(!el.isConnected&&x){x.scn=v;save();render()}})},true)};if(type)galForm=f;else artForm=f}
@@ -1277,7 +1279,10 @@ function play(o){if(!player){player=document.createElement('div');player.style.c
 document.addEventListener('change',e=>{const k=e.target.dataset?.f;if(!k)return;if(k==='c')fc=e.target.value;else fs=e.target.value;render()});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;const a=b.dataset.t,k=b.dataset.k||'';const [cid,tid,id]=k.split('/');const c=cid&&C(cid),t=c&&tid&&tabOf(cid,tid),x=t&&t.items.find(i=>i.id===id);const done=()=>{save();render()};
  if(a==='kind'){fk=k;render()}
- else if(a==='char')charForm(null,S.worlds[0].id);
+ else if(a==='cast'){const w=W(k);modal({title:'選擇參加角色',body:S.chars.length?`<div class="checks">${S.chars.map(c=>`<label><input type="checkbox" value="${c.id}" ${(w.cast||[]).includes(c.id)?'checked':''}>${esc(c.name)}</label>`).join('')}</div>`:'<p>還沒有角色。</p>',onOk:f=>{f.querySelectorAll('input').forEach(b=>setCast(w,b.value,b.checked));done()}})}
+ else if(a==='link'){const list=k==='all'?S.chars:charsOf(k);if(S.chars.length<2||!list.length){toast('請先加入角色（至少要有兩位）');return}modal({title:'從哪位角色牽線？',ok:'下一步',body:fld('角色',`<select name="from">${list.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>`),onOk:f=>{relForm(vals(f).from,null,k==='all'?'':k)}})}
+ else if(a==='rel')relForm(cid,tid);
+ else if(a==='relDel')confirmDel(()=>{c.relations=c.relations.filter(r=>r.id!==tid);done()});
  else if(a==='play')play({x});
  else if(a==='stop'){player.remove();player=null}
  else if(a==='mini'){const d=player.querySelector('[data-body]');d.style.height=d.style.height?'':'0';d.style.overflow='hidden'}
@@ -1285,8 +1290,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b
  else if(a==='edit')modal({title:'編輯',body:fld('標題',inp('title',x.title))+fld('連結',inp('url',x.url))+fld('劇本／活動',scnSel(x.scn))+(t.type==='bgm'?fld('歌詞',ta('lyrics',x.lyrics||'',8)):''),onOk:f=>{const v=vals(f);if(!need(safeUrl(v.url),'請填正確連結'))return false;Object.assign(x,v,{url:safeUrl(v.url)});done()}});
  else if(a==='del')confirmDel(()=>{t.items=t.items.filter(i=>i!==x);done()});
  else if(a==='sheet')modal({title:'編輯角色卡',body:fld('角色卡連結',ta('links',(t.items||[]).map(l=>l.title+' '+l.url).join('\n'),3),'一行一個：名稱 空格 網址')+'<div class="g2">'+STATS.map(s=>fld(s,inp(s,t.stats?.[s]||''))).join('')+'</div>',onOk:f=>{const v=vals(f);t.items=v.links.split('\n').map(l=>{const m=/^(.*?)\s*(https?:\/\/\S+)/.exec(l.trim());return m&&{id:uid(),title:m[1]||'角色卡',url:m[2]}}).filter(Boolean);t.stats=Object.fromEntries(STATS.map(s=>[s,v[s].trim()]));done()}});
- else if(a==='scn'){const s=S.scenarios.find(s=>s.id===k);modal({title:'劇本／活動',body:fld('名稱',inp('name',s?.name||''))+fld('跑團日期',inp('date',s?.date||''))+fld('紀錄（KP、同團角色、結局等）',ta('note',s?.note||'',6)),onOk:f=>{const v=vals(f);if(!need(v.name.trim(),'請填名稱'))return false;if(s)Object.assign(s,v);else S.scenarios.push({id:uid(),...v});done()}})}
- else if(a==='scnDel')confirmDel(()=>{S.scenarios=S.scenarios.filter(s=>s.id!==k);done()});
+ else if(a==='scn'){const s=S.worlds.find(s=>s.id===k);modal({title:'劇本／活動',body:fld('名稱',inp('name',s?.name||''))+fld('跑團日期',inp('date',s?.date||''))+fld('紀錄（KP、同團角色、結局等）',ta('note',s?.note||'',6)),onOk:f=>{const v=vals(f);if(!need(v.name.trim(),'請填名稱'))return false;if(s)Object.assign(s,v);else S.worlds.push({id:uid(),...v});done()}})}
+ else if(a==='scnDel')confirmDel(()=>{S.worlds=S.worlds.filter(s=>s.id!==k);done()});
 });
 const confirmDel=fn=>modal({title:'確定刪除？',body:'<p>刪除後無法復原。</p>',ok:'刪除',danger:true,onOk:()=>{fn()}});
 boot();
